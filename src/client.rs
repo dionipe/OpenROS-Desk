@@ -1,5 +1,6 @@
 //! Pure-Rust HTTP/HTTPS REST client for OpenROS-Rust with real SHA-256 TOFU TLS pinning.
 
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
@@ -83,7 +84,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(digest.len() * 2);
     for b in digest {
-        out.push_str(&format!("{b:02x}"));
+        let _ = write!(&mut out, "{b:02x}");
     }
     out
 }
@@ -188,10 +189,11 @@ impl RouterClient {
              Connection: close\r\n"
         );
         if body.is_some() {
-            req.push_str(&format!(
+            let _ = write!(
+                req,
                 "Content-Type: application/json\r\nContent-Length: {}\r\n",
                 payload.len()
-            ));
+            );
         }
         req.push_str("\r\n");
 
@@ -346,8 +348,8 @@ fn decode_chunked(mut data: &[u8]) -> Vec<u8> {
         }
         out.extend_from_slice(&data[..chunk_len]);
         data = &data[chunk_len..];
-        if data.starts_with(b"\r\n") {
-            data = &data[2..];
+        if let Some(rest) = data.strip_prefix(b"\r\n") {
+            data = rest;
         }
     }
     out

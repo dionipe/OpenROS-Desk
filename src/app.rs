@@ -3,7 +3,7 @@
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Stroke, Ui};
+use eframe::egui::{self, Align, CornerRadius, Layout, RichText, Stroke, Ui};
 use egui_extras::{Column, TableBuilder};
 use serde_json::{Value, json};
 
