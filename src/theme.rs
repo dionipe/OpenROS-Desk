@@ -38,29 +38,29 @@ pub fn apply_theme(ctx: &egui::Context) {
     visuals.code_bg_color = INPUT_BG;
 
     visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0xF2, 0x7A, 0x35, 0x55);
-    visuals.selection.stroke = Stroke::new(1.0, ORANGE);
+    visuals.selection.stroke = Stroke::new(1.0_f32, ORANGE);
 
     visuals.window_corner_radius = CornerRadius::same(10);
-    visuals.window_stroke = Stroke::new(1.0, BORDER_STRONG);
+    visuals.window_stroke = Stroke::new(1.0_f32, BORDER_STRONG);
 
     visuals.widgets.noninteractive.bg_fill = PANEL;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, CREAM);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, CREAM);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(6);
 
     visuals.widgets.inactive.bg_fill = PANEL_HOVER;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, CREAM);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, CREAM);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
 
     visuals.widgets.hovered.bg_fill = Color32::from_rgb(0x32, 0x28, 0x24);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ORANGE);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, CREAM);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ORANGE);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, CREAM);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
 
     visuals.widgets.active.bg_fill = ORANGE;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0, ORANGE_HOVER);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, BG);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ORANGE_HOVER);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, BG);
     visuals.widgets.active.corner_radius = CornerRadius::same(6);
 
     ctx.set_visuals(visuals);

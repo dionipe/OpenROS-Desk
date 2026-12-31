@@ -7,8 +7,6 @@ mod store;
 mod theme;
 
 fn main() -> eframe::Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("OpenROS Desk — Pure Rust Management Client")

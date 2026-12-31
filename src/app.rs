@@ -416,7 +416,7 @@ impl OpenRosDeskApp {
                     // Left: Connection Form
                     egui::Frame::new()
                         .fill(theme::PANEL)
-                        .stroke(Stroke::new(1.0, theme::BORDER))
+                        .stroke(Stroke::new(1.0_f32, theme::BORDER))
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(18.0)
                         .show(&mut cols[0], |ui| {
@@ -550,7 +550,7 @@ impl OpenRosDeskApp {
                     // Right: Saved Routers / Neighbors Tabs
                     egui::Frame::new()
                         .fill(theme::PANEL)
-                        .stroke(Stroke::new(1.0, theme::BORDER))
+                        .stroke(Stroke::new(1.0_f32, theme::BORDER))
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(18.0)
                         .show(&mut cols[1], |ui| {
@@ -697,7 +697,7 @@ impl OpenRosDeskApp {
                 let pinned = self.store.pinned_fingerprint(&key).is_some();
                 egui::Frame::new()
                     .fill(theme::BG)
-                    .stroke(Stroke::new(1.0, theme::BORDER))
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(10.0)
                     .show(ui, |ui| {
@@ -1041,7 +1041,7 @@ impl OpenRosDeskApp {
         ui.add_space(12.0);
         egui::Frame::new()
             .fill(theme::PANEL)
-            .stroke(Stroke::new(1.0, theme::BORDER))
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
             .corner_radius(CornerRadius::same(10))
             .inner_margin(16.0)
             .show(ui, |ui| {
@@ -1392,7 +1392,7 @@ impl OpenRosDeskApp {
         };
         egui::Frame::new()
             .fill(theme::PANEL)
-            .stroke(Stroke::new(1.0, theme::BORDER))
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
             .corner_radius(CornerRadius::same(10))
             .inner_margin(18.0)
             .show(ui, |ui| {
@@ -1436,7 +1436,7 @@ impl eframe::App for OpenRosDeskApp {
 fn metric_card(ui: &mut Ui, label: &str, value: &str) {
     egui::Frame::new()
         .fill(theme::PANEL)
-        .stroke(Stroke::new(1.0, theme::BORDER))
+        .stroke(Stroke::new(1.0_f32, theme::BORDER))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(14.0)
         .show(ui, |ui| {

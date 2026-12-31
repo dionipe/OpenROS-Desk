@@ -198,14 +198,17 @@ impl RouterClient {
         req.push_str("\r\n");
 
         let raw_response = if self.use_tls {
+            #[allow(deprecated)]
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
             let observed = Arc::new(Mutex::new(None));
             let verifier = Arc::new(TofuVerifier {
                 expected_sha256: self.pinned_sha256.clone(),
                 observed_sha256: Arc::clone(&observed),
-                algorithms: rustls::crypto::ring::default_provider()
-                    .signature_verification_algorithms,
+                algorithms: provider.signature_verification_algorithms,
             });
-            let cfg = ClientConfig::builder()
+            let cfg = ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .map_err(|e| RequestError::Network(format!("TLS protocol init failed: {e}")))?
                 .dangerous()
                 .with_custom_certificate_verifier(verifier)
                 .with_no_client_auth();
@@ -333,10 +336,7 @@ fn parse_http_response(raw: &[u8]) -> Result<(u16, Vec<u8>), RequestError> {
 
 fn decode_chunked(mut data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    loop {
-        let Some(pos) = data.windows(2).position(|w| w == b"\r\n") else {
-            break;
-        };
+    while let Some(pos) = data.windows(2).position(|w| w == b"\r\n") {
         let len_line = String::from_utf8_lossy(&data[..pos]);
         let size_str = len_line.split(';').next().unwrap_or("").trim();
         let Ok(chunk_len) = usize::from_str_radix(size_str, 16) else {
