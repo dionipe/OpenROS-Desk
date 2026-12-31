@@ -2,7 +2,7 @@
 
 **OpenROS Desk** adalah aplikasi desktop **Pure Rust GUI** (`egui` / `eframe`) untuk mengelola router **[OpenROS-Rust](https://github.com/dionipe/OpenROS-Rust)** secara native tanpa WebView, tanpa bergantung pada WinBox, dan tetap ringan lintas platform (**Linux**, **Windows**, **macOS**).
 
-> Proyek pendamping resmi untuk **[dionipe/OpenROS-Rust](https://github.com/dionipe/OpenROS-Rust)** · Dokumentasi: **[dionipe.github.io/OpenROS-Rust](https://dionipe.github.io/OpenROS-Rust)**
+> Proyek pendamping resmi untuk **[dionipe/OpenROS-Rust](https://github.com/dionipe/OpenROS-Rust)** · Unduh Binary: **[Releases (`v0.2.0`)](https://github.com/dionipe/OpenROS-Desk/releases/latest)** · Dokumentasi: **[dionipe.github.io/OpenROS-Rust](https://dionipe.github.io/OpenROS-Rust)**
 
 ## Fitur (`v0.2.0`)
 - **Zero WebView / Pure Rust (`unsafe_code = "forbid"`)**: menggunakan `eframe`/`egui` (`glow`) dengan ikon heksagonal OpenROS-Rust dan palet brand (`#15100E`, `#1F1917`, `#F27A35`, `#F6EDE6`).
