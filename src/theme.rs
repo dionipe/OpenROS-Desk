@@ -48,7 +48,7 @@ pub fn draw_brand_logo(ui: &mut egui::Ui, size: f32) {
     ];
     p.add(egui::Shape::convex_polygon(hex, ORANGE, Stroke::NONE));
 
-    let top = vec![
+    let top = [
         pt(17.0, 22.0),
         pt(37.5, 22.0),
         pt(37.5, 15.0),
@@ -57,7 +57,7 @@ pub fn draw_brand_logo(ui: &mut egui::Ui, size: f32) {
         pt(37.5, 27.5),
         pt(17.0, 27.5),
     ];
-    let bot = vec![
+    let bot = [
         pt(47.0, 42.0),
         pt(26.5, 42.0),
         pt(26.5, 49.0),

@@ -1256,7 +1256,7 @@ impl OpenRosDeskApp {
                                     .name("RAM %")
                                     .color(theme::ORANGE)
                                     .width(2.0_f32)
-                                    .fill(0.0),
+                                    .fill(0.0_f32),
                             );
                         });
                 });
