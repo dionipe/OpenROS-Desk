@@ -1,4 +1,4 @@
-//! MDI floating window definitions, table renderers, and CRUD modal dialogs.
+//! WinBox 4-style MDI floating windows, flyout menu catalog, and CRUD dialogs.
 
 use std::collections::BTreeMap;
 
@@ -18,9 +18,6 @@ pub enum WinKind {
     Sfp(String),
     IpAddresses,
     IpRoutes,
-    IpArp,
-    IpDhcpLeases,
-    IpDnsStatic,
     FirewallFilter,
     SystemUsers,
     SystemLicense,
@@ -28,53 +25,371 @@ pub enum WinKind {
     Terminal,
     Ping,
     Security,
+    /// Dynamic RouterOS REST table for any menu item in the WinBox 4 tree.
+    Generic {
+        title: String,
+        endpoint: String,
+        keys: Vec<&'static str>,
+        headers: Vec<&'static str>,
+    },
 }
 
 impl WinKind {
+    pub fn generic(
+        title: &str,
+        endpoint: &str,
+        keys: &'static [&'static str],
+        headers: &'static [&'static str],
+    ) -> Self {
+        Self::Generic {
+            title: title.to_string(),
+            endpoint: endpoint.to_string(),
+            keys: keys.to_vec(),
+            headers: headers.to_vec(),
+        }
+    }
+
     pub fn title(&self) -> String {
         match self {
-            Self::Dashboard => "Resources & Graphs".into(),
+            Self::Dashboard => "System → Resources".into(),
             Self::Interfaces => "Interfaces".into(),
             Self::Sfp(iface) => format!("SFP DDM — {iface}"),
-            Self::IpAddresses => "IP → Addresses".into(),
-            Self::IpRoutes => "IP → Routes".into(),
-            Self::IpArp => "IP → ARP".into(),
-            Self::IpDhcpLeases => "IP → DHCP Leases".into(),
-            Self::IpDnsStatic => "IP → DNS Static".into(),
-            Self::FirewallFilter => "Firewall → Filter Rules".into(),
-            Self::SystemUsers => "System → Users".into(),
-            Self::SystemLicense => "System → License (MIT)".into(),
+            Self::IpAddresses => "Address List".into(),
+            Self::IpRoutes => "Route List".into(),
+            Self::FirewallFilter => "Firewall".into(),
+            Self::SystemUsers => "Users".into(),
+            Self::SystemLicense => "License".into(),
             Self::Log => "Log".into(),
-            Self::Terminal => "New Terminal".into(),
-            Self::Ping => "Tools → Ping".into(),
-            Self::Security => "Security → SBOM / CVE / KEV".into(),
+            Self::Terminal => "Terminal".into(),
+            Self::Ping => "Ping".into(),
+            Self::Security => "Security CVE/KEV".into(),
+            Self::Generic { title, .. } => title.clone(),
         }
     }
 
     pub fn id_str(&self) -> String {
         match self {
-            Self::Sfp(iface) => format!("mdi_sfp_{iface}"),
-            _ => format!("mdi_{}", self.title()),
+            Self::Sfp(iface) => format!("wb_sfp_{iface}"),
+            Self::Generic { endpoint, .. } => format!("wb_gen_{endpoint}"),
+            _ => format!("wb_{}", self.title()),
         }
     }
 
     pub fn default_size(&self) -> [f32; 2] {
         match self {
-            Self::Dashboard => [640.0, 500.0],
-            Self::Interfaces => [680.0, 320.0],
-            Self::Sfp(_) => [560.0, 340.0],
-            Self::IpAddresses => [560.0, 300.0],
-            Self::IpRoutes => [580.0, 300.0],
-            Self::IpArp => [540.0, 290.0],
-            Self::IpDhcpLeases => [600.0, 300.0],
-            Self::IpDnsStatic => [540.0, 280.0],
-            Self::FirewallFilter => [660.0, 320.0],
-            Self::SystemUsers => [520.0, 280.0],
-            Self::SystemLicense => [500.0, 310.0],
-            Self::Log => [680.0, 300.0],
-            Self::Terminal => [640.0, 340.0],
+            Self::Dashboard => [640.0, 480.0],
+            Self::Interfaces => [700.0, 340.0],
+            Self::Sfp(_) => [560.0, 350.0],
+            Self::IpAddresses => [600.0, 310.0],
+            Self::IpRoutes => [620.0, 310.0],
+            Self::FirewallFilter => [690.0, 330.0],
+            Self::SystemUsers => [520.0, 290.0],
+            Self::SystemLicense => [510.0, 310.0],
+            Self::Log => [700.0, 320.0],
+            Self::Terminal => [650.0, 360.0],
             Self::Ping => [500.0, 300.0],
             Self::Security => [780.0, 500.0],
+            Self::Generic { .. } => [640.0, 320.0],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuGroup {
+    Ip,
+    Ipv6,
+    Mpls,
+    Routing,
+    System,
+    Tools,
+}
+
+impl MenuGroup {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ip => "IP",
+            Self::Ipv6 => "IPv6",
+            Self::Mpls => "MPLS",
+            Self::Routing => "Routing",
+            Self::System => "System",
+            Self::Tools => "Tools",
+        }
+    }
+
+    pub fn items(self) -> Vec<(&'static str, WinKind)> {
+        match self {
+            Self::Ip => vec![
+                (
+                    "ARP",
+                    WinKind::generic(
+                        "ARP List",
+                        "/rest/ip/arp",
+                        &[".id", "address", "mac-address", "interface", "comment"],
+                        &["ID", "IP Address", "MAC Address", "Interface", "Comment"],
+                    ),
+                ),
+                ("Addresses", WinKind::IpAddresses),
+                (
+                    "DHCP Client",
+                    WinKind::generic(
+                        "DHCP Client",
+                        "/rest/ip/dhcp-client",
+                        &[".id", "interface", "address", "status", "disabled"],
+                        &["ID", "Interface", "Address", "Status", "Disabled"],
+                    ),
+                ),
+                (
+                    "DHCP Relay",
+                    WinKind::generic(
+                        "DHCP Relay",
+                        "/rest/ip/dhcp-relay",
+                        &[".id", "name", "interface", "dhcp-server", "disabled"],
+                        &["ID", "Name", "Interface", "DHCP Server", "Disabled"],
+                    ),
+                ),
+                (
+                    "DHCP Server",
+                    WinKind::generic(
+                        "DHCP Server",
+                        "/rest/ip/dhcp-server",
+                        &[".id", "name", "interface", "address-pool", "disabled"],
+                        &["ID", "Name", "Interface", "Pool", "Disabled"],
+                    ),
+                ),
+                (
+                    "DNS",
+                    WinKind::generic(
+                        "DNS Static",
+                        "/rest/ip/dns/static",
+                        &[".id", "name", "address", "type", "ttl"],
+                        &["ID", "Name", "Address", "Type", "TTL"],
+                    ),
+                ),
+                ("Firewall", WinKind::FirewallFilter),
+                (
+                    "Hotspot",
+                    WinKind::generic(
+                        "Hotspot Servers",
+                        "/rest/ip/hotspot",
+                        &[".id", "name", "interface", "address-pool", "profile"],
+                        &["ID", "Name", "Interface", "Pool", "Profile"],
+                    ),
+                ),
+                (
+                    "IPsec",
+                    WinKind::generic(
+                        "IPsec Peers",
+                        "/rest/ip/ipsec/peer",
+                        &[".id", "name", "address", "profile", "disabled"],
+                        &["ID", "Name", "Address", "Profile", "Disabled"],
+                    ),
+                ),
+                (
+                    "Neighbors",
+                    WinKind::generic(
+                        "Neighbors",
+                        "/rest/ip/neighbor",
+                        &["interface", "address", "mac-address", "identity", "version"],
+                        &["Interface", "IP Address", "MAC", "Identity", "Version"],
+                    ),
+                ),
+                (
+                    "Pool",
+                    WinKind::generic(
+                        "IP Pool",
+                        "/rest/ip/pool",
+                        &[".id", "name", "ranges", "comment"],
+                        &["ID", "Name", "Ranges", "Comment"],
+                    ),
+                ),
+                ("Routes", WinKind::IpRoutes),
+                (
+                    "SNMP",
+                    WinKind::generic(
+                        "SNMP Communities",
+                        "/rest/snmp/community",
+                        &[".id", "name", "addresses", "security", "read-access"],
+                        &["ID", "Name", "Addresses", "Security", "Read"],
+                    ),
+                ),
+                (
+                    "Services",
+                    WinKind::generic(
+                        "IP Services",
+                        "/rest/ip/service",
+                        &[".id", "name", "port", "address", "disabled"],
+                        &["ID", "Name", "Port", "Available From", "Disabled"],
+                    ),
+                ),
+                (
+                    "VRF",
+                    WinKind::generic(
+                        "VRF List",
+                        "/rest/ip/vrf",
+                        &[".id", "name", "interfaces", "comment"],
+                        &["ID", "Name", "Interfaces", "Comment"],
+                    ),
+                ),
+            ],
+            Self::Ipv6 => vec![
+                (
+                    "Addresses",
+                    WinKind::generic(
+                        "IPv6 Address List",
+                        "/rest/ipv6/address",
+                        &[".id", "address", "interface", "advertise", "disabled"],
+                        &["ID", "Address", "Interface", "Advertise", "Disabled"],
+                    ),
+                ),
+                (
+                    "Routes",
+                    WinKind::generic(
+                        "IPv6 Route List",
+                        "/rest/ipv6/route",
+                        &[".id", "dst-address", "gateway", "distance", "disabled"],
+                        &["ID", "Dst. Address", "Gateway", "Dist", "Disabled"],
+                    ),
+                ),
+                (
+                    "Firewall",
+                    WinKind::generic(
+                        "IPv6 Firewall",
+                        "/rest/ipv6/firewall/filter",
+                        &[".id", "chain", "action", "protocol", "comment"],
+                        &["ID", "Chain", "Action", "Protocol", "Comment"],
+                    ),
+                ),
+                (
+                    "ND",
+                    WinKind::generic(
+                        "IPv6 ND",
+                        "/rest/ipv6/nd",
+                        &[".id", "interface", "ra-interval", "disabled"],
+                        &["ID", "Interface", "RA Interval", "Disabled"],
+                    ),
+                ),
+            ],
+            Self::Mpls => vec![
+                (
+                    "LDP",
+                    WinKind::generic(
+                        "MPLS LDP",
+                        "/rest/generic/mpls/ldp",
+                        &[".id", "enabled", "lsr-id", "transport-addresses"],
+                        &["ID", "Enabled", "LSR ID", "Transport"],
+                    ),
+                ),
+                (
+                    "Interfaces",
+                    WinKind::generic(
+                        "MPLS Interfaces",
+                        "/rest/generic/mpls/interface",
+                        &[".id", "interface", "mpls-mtu", "disabled"],
+                        &["ID", "Interface", "MPLS MTU", "Disabled"],
+                    ),
+                ),
+            ],
+            Self::Routing => vec![
+                (
+                    "BGP",
+                    WinKind::generic(
+                        "BGP Connections",
+                        "/rest/generic/routing/bgp/connection",
+                        &[".id", "name", "remote.address", "remote.as", "local.role"],
+                        &["ID", "Name", "Remote Address", "Remote AS", "Role"],
+                    ),
+                ),
+                (
+                    "OSPF",
+                    WinKind::generic(
+                        "OSPF Instances",
+                        "/rest/generic/routing/ospf/instance",
+                        &[".id", "name", "router-id", "version", "disabled"],
+                        &["ID", "Name", "Router ID", "Version", "Disabled"],
+                    ),
+                ),
+                (
+                    "Filters",
+                    WinKind::generic(
+                        "Routing Filters",
+                        "/rest/generic/routing/filter/rule",
+                        &[".id", "chain", "rule", "comment"],
+                        &["ID", "Chain", "Rule", "Comment"],
+                    ),
+                ),
+                (
+                    "Tables",
+                    WinKind::generic(
+                        "Routing Tables",
+                        "/rest/generic/routing/table",
+                        &[".id", "name", "fib", "disabled"],
+                        &["ID", "Name", "FIB", "Disabled"],
+                    ),
+                ),
+            ],
+            Self::System => vec![
+                ("License (MIT)", WinKind::SystemLicense),
+                (
+                    "Logging",
+                    WinKind::generic(
+                        "Logging Rules",
+                        "/rest/system/logging",
+                        &[".id", "topics", "action", "prefix", "disabled"],
+                        &["ID", "Topics", "Action", "Prefix", "Disabled"],
+                    ),
+                ),
+                (
+                    "Packages",
+                    WinKind::generic(
+                        "Package List",
+                        "/rest/system/package",
+                        &[".id", "name", "version", "disabled"],
+                        &["ID", "Name", "Version", "Disabled"],
+                    ),
+                ),
+                ("Resources", WinKind::Dashboard),
+                (
+                    "Scheduler",
+                    WinKind::generic(
+                        "Scheduler",
+                        "/rest/system/scheduler",
+                        &[".id", "name", "interval", "on-event", "disabled"],
+                        &["ID", "Name", "Interval", "On Event", "Disabled"],
+                    ),
+                ),
+                (
+                    "Scripts",
+                    WinKind::generic(
+                        "Scripts",
+                        "/rest/system/script",
+                        &[".id", "name", "owner", "comment"],
+                        &["ID", "Name", "Owner", "Comment"],
+                    ),
+                ),
+                ("Security CVE/KEV", WinKind::Security),
+                ("Users", WinKind::SystemUsers),
+            ],
+            Self::Tools => vec![
+                ("Ping", WinKind::Ping),
+                (
+                    "Netwatch",
+                    WinKind::generic(
+                        "Netwatch",
+                        "/rest/tool/netwatch",
+                        &[".id", "host", "type", "status", "comment"],
+                        &["ID", "Host", "Type", "Status", "Comment"],
+                    ),
+                ),
+                (
+                    "RoMON",
+                    WinKind::generic(
+                        "RoMON Neighbors",
+                        "/rest/tool/romon/discover",
+                        &["id", "cost", "hops", "path"],
+                        &["RoMON ID", "Cost", "Hops", "Path"],
+                    ),
+                ),
+            ],
         }
     }
 }
@@ -126,7 +441,6 @@ impl CrudModal {
     }
 }
 
-/// Actions emitted by floating windows back to the MDI controller.
 pub enum WinAction {
     Refresh(WinKind),
     OpenSfp(String),
@@ -149,13 +463,11 @@ pub struct RouterData {
     pub license: Option<Value>,
     pub ip_addresses: Vec<Value>,
     pub routes: Vec<Value>,
-    pub arp: Vec<Value>,
-    pub dhcp_leases: Vec<Value>,
-    pub dns_static: Vec<Value>,
     pub firewall_rules: Vec<Value>,
     pub users: Vec<Value>,
     pub logs: Vec<Value>,
     pub security: Option<Value>,
+    pub generic_tables: BTreeMap<String, Vec<Value>>,
     pub sfp_map: BTreeMap<String, (BTreeMap<String, String>, String)>,
 }
 
@@ -169,6 +481,7 @@ pub struct UiScratch<'a> {
     pub telemetry: &'a TelemetryHistory,
     pub chart_iface: &'a mut String,
     pub table_filters: &'a mut BTreeMap<String, String>,
+    pub selected_ids: &'a mut BTreeMap<String, String>,
     pub term_input: &'a mut String,
     pub term_history: &'a [(String, String, bool)],
     pub ping_target: &'a mut String,
@@ -191,40 +504,56 @@ pub fn metric_card(ui: &mut Ui, label: &str, value: &str, value_color: Color32) 
     egui::Frame::new()
         .fill(theme::BG)
         .stroke(Stroke::new(1.0_f32, theme::BORDER))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(10.0)
+        .corner_radius(CornerRadius::same(7))
+        .inner_margin(9.0)
         .show(ui, |ui| {
-            ui.label(RichText::new(label).color(theme::MUTED).size(11.5));
-            ui.label(RichText::new(value).color(value_color).strong().size(16.5));
+            ui.label(RichText::new(label).color(theme::MUTED).size(11.0));
+            ui.label(RichText::new(value).color(value_color).strong().size(15.5));
         });
 }
 
-fn compact_toolbar(
+fn winbox_toolbar(
     ui: &mut Ui,
     kind: &WinKind,
     add_modal: Option<CrudModal>,
+    delete_base: Option<&str>,
+    selected_id: Option<&str>,
     filter_val: Option<&mut String>,
     out: &mut Vec<WinAction>,
 ) {
     ui.horizontal(|ui| {
         if let Some(m) = add_modal
             && ui
-                .button(RichText::new("+").color(theme::BG).strong())
-                .on_hover_text("Add new entry")
+                .button(RichText::new("+ New").color(theme::ORANGE).strong())
                 .clicked()
         {
             out.push(WinAction::OpenModal(m));
+        }
+        if let Some(base) = delete_base {
+            let can_del = selected_id.is_some_and(|s| !s.is_empty());
+            if ui
+                .add_enabled(can_del, egui::Button::new("× Remove"))
+                .clicked()
+                && let Some(id) = selected_id
+            {
+                out.push(WinAction::DeleteItem {
+                    endpoint: format!("{base}/{id}"),
+                    ok_msg: format!("Removed {id}."),
+                    refresh: kind.clone(),
+                });
+            }
         }
         if ui.button("↻").on_hover_text("Refresh").clicked() {
             out.push(WinAction::Refresh(kind.clone()));
         }
         if let Some(f) = filter_val {
-            ui.separator();
-            ui.add(
-                egui::TextEdit::singleline(f)
-                    .hint_text("Filter...")
-                    .desired_width(150.0),
-            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(f)
+                        .hint_text("Filter...")
+                        .desired_width(140.0),
+                );
+            });
         }
     });
     ui.separator();
@@ -241,38 +570,34 @@ pub fn render_window_body(
         WinKind::Dashboard => render_dashboard(ui, data, scratch),
         WinKind::Interfaces => render_interfaces(ui, data, scratch, out),
         WinKind::Sfp(iface) => render_sfp(ui, iface, data, out),
-        WinKind::IpAddresses => render_ip_addresses(ui, data, scratch, out),
-        WinKind::IpRoutes => render_routes(ui, data, scratch, out),
-        WinKind::IpArp => render_simple_table(
+        WinKind::IpAddresses => render_simple_table(
             ui,
             kind,
-            &data.arp,
-            &[".id", "address", "mac-address", "interface", "comment"],
-            &["ID", "IP Address", "MAC", "Interface", "Comment"],
-            None,
-            None,
+            &data.ip_addresses,
+            &[".id", "address", "network", "interface", "comment"],
+            &["ID", "Address", "Network", "Interface", "Comment"],
+            Some(CrudModal::IpAddress {
+                address: String::new(),
+                interface: "ether1".into(),
+                comment: String::new(),
+            }),
+            Some("/rest/ip/address"),
             scratch,
             out,
         ),
-        WinKind::IpDhcpLeases => render_simple_table(
+        WinKind::IpRoutes => render_simple_table(
             ui,
             kind,
-            &data.dhcp_leases,
-            &[".id", "address", "mac-address", "host-name", "status"],
-            &["ID", "Address", "MAC", "Host", "Status"],
-            None,
-            None,
-            scratch,
-            out,
-        ),
-        WinKind::IpDnsStatic => render_simple_table(
-            ui,
-            kind,
-            &data.dns_static,
-            &[".id", "name", "address", "type", "ttl"],
-            &["ID", "Name", "Address", "Type", "TTL"],
-            None,
-            None,
+            &data.routes,
+            &[".id", "dst-address", "gateway", "distance", "comment"],
+            &["ID", "Dst. Address", "Gateway", "Dist", "Comment"],
+            Some(CrudModal::Route {
+                dst: "0.0.0.0/0".into(),
+                gateway: String::new(),
+                distance: "1".into(),
+                comment: String::new(),
+            }),
+            Some("/rest/ip/route"),
             scratch,
             out,
         ),
@@ -313,6 +638,29 @@ pub fn render_window_body(
         WinKind::Terminal => render_terminal(ui, scratch, out),
         WinKind::Ping => render_ping(ui, scratch, out),
         WinKind::Security => render_security(ui, data, scratch, out),
+        WinKind::Generic {
+            endpoint,
+            keys,
+            headers,
+            ..
+        } => {
+            let rows = data
+                .generic_tables
+                .get(endpoint)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            render_simple_table(
+                ui,
+                kind,
+                rows,
+                keys,
+                headers,
+                None,
+                Some(endpoint.as_str()),
+                scratch,
+                out,
+            );
+        }
     }
 }
 
@@ -388,11 +736,11 @@ fn render_dashboard(ui: &mut Ui, data: &RouterData, scratch: &mut UiScratch<'_>)
             theme::CREAM,
         );
     });
-    ui.add_space(6.0);
+    ui.add_space(5.0);
     ui.add(
         egui::ProgressBar::new(used_ratio)
             .text(format!(
-                "{:.1} / {:.1} MiB · bebas {:.1} MiB · Kernel {kernel}",
+                "{:.1} / {:.1} MiB · Free {:.1} MiB · Linux {kernel}",
                 used_kib as f64 / 1024.0,
                 total_kib as f64 / 1024.0,
                 free_kib as f64 / 1024.0
@@ -403,15 +751,15 @@ fn render_dashboard(ui: &mut Ui, data: &RouterData, scratch: &mut UiScratch<'_>)
                 theme::ORANGE
             }),
     );
-    ui.add_space(6.0);
+    ui.add_space(5.0);
     let mem_pts: PlotPoints = scratch
         .telemetry
         .mem_pct
         .iter()
         .map(|&(t, y)| [t, y])
         .collect();
-    Plot::new("mdi_mem_plot")
-        .height(130.0)
+    Plot::new("wb_mem_plot")
+        .height(125.0)
         .include_y(0.0)
         .include_y(100.0)
         .allow_drag(false)
@@ -425,11 +773,10 @@ fn render_dashboard(ui: &mut Ui, data: &RouterData, scratch: &mut UiScratch<'_>)
                     .fill(0.0_f32),
             );
         });
-
-    ui.add_space(6.0);
+    ui.add_space(5.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Traffic").color(theme::ORANGE).strong());
-        egui::ComboBox::from_id_salt("mdi_chart_iface")
+        egui::ComboBox::from_id_salt("wb_chart_iface")
             .selected_text(if scratch.chart_iface.is_empty() {
                 "-"
             } else {
@@ -446,13 +793,13 @@ fn render_dashboard(ui: &mut Ui, data: &RouterData, scratch: &mut UiScratch<'_>)
                 RichText::new(format!("TX {}", format_bps(tx_bps)))
                     .color(theme::ORANGE)
                     .monospace()
-                    .size(12.0),
+                    .size(11.5),
             );
             ui.label(
                 RichText::new(format!("RX {}", format_bps(rx_bps)))
                     .color(theme::RX_CYAN)
                     .monospace()
-                    .size(12.0),
+                    .size(11.5),
             );
         });
     });
@@ -473,8 +820,8 @@ fn render_dashboard(ui: &mut Ui, data: &RouterData, scratch: &mut UiScratch<'_>)
             )
         })
         .unwrap_or_default();
-    Plot::new("mdi_traffic_plot")
-        .height(145.0)
+    Plot::new("wb_traffic_plot")
+        .height(140.0)
         .include_y(0.0)
         .legend(Legend::default())
         .allow_drag(false)
@@ -503,7 +850,15 @@ fn render_interfaces(
 ) {
     let fkey = WinKind::Interfaces.id_str();
     let filter_entry = scratch.table_filters.entry(fkey).or_default();
-    compact_toolbar(ui, &WinKind::Interfaces, None, Some(filter_entry), out);
+    winbox_toolbar(
+        ui,
+        &WinKind::Interfaces,
+        None,
+        None,
+        None,
+        Some(filter_entry),
+        out,
+    );
     let q = filter_entry.to_ascii_lowercase();
 
     let ifaces = data
@@ -521,10 +876,10 @@ fn render_interfaces(
         .column(Column::auto().at_least(65.0))
         .column(Column::auto().at_least(50.0))
         .column(Column::auto().at_least(115.0))
-        .column(Column::auto().at_least(65.0))
+        .column(Column::auto().at_least(50.0))
         .column(Column::auto().at_least(80.0))
         .column(Column::auto().at_least(80.0))
-        .column(Column::remainder().at_least(70.0))
+        .column(Column::remainder().at_least(60.0))
         .header(22.0, |mut h| {
             for t in ["Name", "Type", "MTU", "MAC", "State", "RX", "TX", "SFP"] {
                 h.col(|ui| {
@@ -543,7 +898,7 @@ fn render_interfaces(
                 let disabled = i.get("disabled").and_then(Value::as_bool).unwrap_or(false);
                 let rx_b = i.get("rx_bytes").and_then(Value::as_u64).unwrap_or(0);
                 let tx_b = i.get("tx_bytes").and_then(Value::as_u64).unwrap_or(0);
-                b.row(22.0, |mut row| {
+                b.row(21.0, |mut row| {
                     row.col(|ui| {
                         ui.label(&name).on_hover_text(format!(
                             "Total RX: {} / TX: {}",
@@ -665,53 +1020,6 @@ fn render_sfp(ui: &mut Ui, iface: &str, data: &RouterData, out: &mut Vec<WinActi
     });
 }
 
-fn render_ip_addresses(
-    ui: &mut Ui,
-    data: &RouterData,
-    scratch: &mut UiScratch<'_>,
-    out: &mut Vec<WinAction>,
-) {
-    render_simple_table(
-        ui,
-        &WinKind::IpAddresses,
-        &data.ip_addresses,
-        &[".id", "address", "interface", "comment"],
-        &["ID", "Address", "Interface", "Comment"],
-        Some(CrudModal::IpAddress {
-            address: String::new(),
-            interface: "ether1".into(),
-            comment: String::new(),
-        }),
-        Some("/rest/ip/address"),
-        scratch,
-        out,
-    );
-}
-
-fn render_routes(
-    ui: &mut Ui,
-    data: &RouterData,
-    scratch: &mut UiScratch<'_>,
-    out: &mut Vec<WinAction>,
-) {
-    render_simple_table(
-        ui,
-        &WinKind::IpRoutes,
-        &data.routes,
-        &[".id", "dst-address", "gateway", "distance", "comment"],
-        &["ID", "Dst. Address", "Gateway", "Dist", "Comment"],
-        Some(CrudModal::Route {
-            dst: "0.0.0.0/0".into(),
-            gateway: String::new(),
-            distance: "1".into(),
-            comment: String::new(),
-        }),
-        Some("/rest/ip/route"),
-        scratch,
-        out,
-    );
-}
-
 #[allow(clippy::too_many_arguments)]
 fn render_simple_table(
     ui: &mut Ui,
@@ -725,32 +1033,36 @@ fn render_simple_table(
     out: &mut Vec<WinAction>,
 ) {
     let fkey = kind.id_str();
-    let filter_entry = scratch.table_filters.entry(fkey).or_default();
-    compact_toolbar(ui, kind, add_modal, Some(filter_entry), out);
+    let sel_id = scratch.selected_ids.get(&fkey).cloned();
+    let filter_entry = scratch.table_filters.entry(fkey.clone()).or_default();
+    winbox_toolbar(
+        ui,
+        kind,
+        add_modal,
+        delete_base,
+        sel_id.as_deref(),
+        Some(filter_entry),
+        out,
+    );
     let q = filter_entry.to_ascii_lowercase();
 
-    let has_del = delete_base.is_some();
-    let mut tb = TableBuilder::new(ui).striped(true).resizable(true);
+    let mut tb = TableBuilder::new(ui)
+        .striped(true)
+        .resizable(true)
+        .sense(egui::Sense::click());
     for (idx, _) in headers.iter().enumerate() {
-        if idx + 1 == headers.len() && !has_del {
+        if idx + 1 == headers.len() {
             tb = tb.column(Column::remainder().at_least(80.0));
         } else {
-            tb = tb.column(Column::auto().at_least(62.0));
+            tb = tb.column(Column::auto().at_least(68.0));
         }
     }
-    if has_del {
-        tb = tb.column(Column::remainder().at_least(50.0));
-    }
 
+    let mut new_sel = sel_id;
     tb.header(22.0, |mut h| {
         for title in headers {
             h.col(|ui| {
                 ui.strong(*title);
-            });
-        }
-        if has_del {
-            h.col(|ui| {
-                ui.strong("");
             });
         }
     })
@@ -764,7 +1076,9 @@ fn render_simple_table(
                 continue;
             }
             let id = json_str(r, ".id");
-            b.row(22.0, |mut row| {
+            let is_selected = !id.is_empty() && new_sel.as_deref() == Some(id.as_str());
+            b.row(21.0, |mut row| {
+                row.set_selected(is_selected);
                 for (i, k) in keys.iter().enumerate() {
                     row.col(|ui| {
                         let val = json_str(r, k);
@@ -775,21 +1089,16 @@ fn render_simple_table(
                         }
                     });
                 }
-                if let Some(base) = delete_base {
-                    row.col(|ui| {
-                        if !id.is_empty() && ui.small_button("−").on_hover_text("Remove").clicked()
-                        {
-                            out.push(WinAction::DeleteItem {
-                                endpoint: format!("{base}/{id}"),
-                                ok_msg: format!("Entry {id} removed."),
-                                refresh: kind.clone(),
-                            });
-                        }
-                    });
+                if row.response().clicked() && !id.is_empty() {
+                    new_sel = Some(id);
                 }
             });
         }
     });
+
+    if let Some(id) = new_sel {
+        scratch.selected_ids.insert(fkey, id);
+    }
 }
 
 fn render_log(
@@ -800,14 +1109,14 @@ fn render_log(
 ) {
     let fkey = WinKind::Log.id_str();
     let filter_entry = scratch.table_filters.entry(fkey).or_default();
-    compact_toolbar(ui, &WinKind::Log, None, Some(filter_entry), out);
+    winbox_toolbar(ui, &WinKind::Log, None, None, None, Some(filter_entry), out);
     let q = filter_entry.to_ascii_lowercase();
 
     TableBuilder::new(ui)
         .striped(true)
         .resizable(true)
         .column(Column::auto().at_least(85.0))
-        .column(Column::auto().at_least(110.0))
+        .column(Column::auto().at_least(115.0))
         .column(Column::remainder())
         .header(22.0, |mut h| {
             for t in ["Time", "Topics", "Message"] {
@@ -847,9 +1156,13 @@ fn render_terminal(ui: &mut Ui, scratch: &mut UiScratch<'_>, out: &mut Vec<WinAc
         .stick_to_bottom(true)
         .show(ui, |ui| {
             if scratch.term_history.is_empty() {
-                ui.colored_label(
-                    theme::MUTED,
-                    "Contoh: /system resource print, /interface print, /system license print",
+                ui.label(
+                    RichText::new(
+                        "OpenROS-Rust Terminal — ketik perintah lalu Enter\n\
+                         Contoh: /system resource print, /interface print, /system license print",
+                    )
+                    .color(theme::RX_CYAN)
+                    .monospace(),
                 );
             }
             for (cmd, text, is_err) in scratch.term_history {
@@ -917,12 +1230,12 @@ fn render_ping(ui: &mut Ui, scratch: &mut UiScratch<'_>, out: &mut Vec<WinAction
 }
 
 fn render_license(ui: &mut Ui, data: &RouterData, out: &mut Vec<WinAction>) {
-    compact_toolbar(ui, &WinKind::SystemLicense, None, None, out);
+    winbox_toolbar(ui, &WinKind::SystemLicense, None, None, None, None, out);
     let Some(lic) = &data.license else {
         ui.colored_label(theme::MUTED, "Memuat informasi lisensi...");
         return;
     };
-    egui::Grid::new("mdi_lic_grid")
+    egui::Grid::new("wb_lic_grid")
         .num_columns(2)
         .striped(true)
         .spacing([14.0, 5.0])
@@ -1043,7 +1356,7 @@ fn render_security(
             .name("Other")
             .fill(theme::RX_CYAN),
     ];
-    Plot::new("mdi_cve_bars")
+    Plot::new("wb_cve_bars")
         .height(105.0)
         .allow_drag(false)
         .allow_zoom(false)
@@ -1060,7 +1373,7 @@ fn render_security(
         ui.selectable_value(scratch.cve_filter, CveFilter::Critical, "CRIT");
         ui.selectable_value(scratch.cve_filter, CveFilter::High, "HIGH");
         ui.selectable_value(scratch.cve_filter, CveFilter::Other, "Other");
-        egui::ComboBox::from_id_salt("mdi_cve_layer")
+        egui::ComboBox::from_id_salt("wb_cve_layer")
             .selected_text(scratch.cve_layer.as_str())
             .show_ui(ui, |ui| {
                 for l in ["all", "kernel", "system", "rust"] {

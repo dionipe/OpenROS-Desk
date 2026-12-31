@@ -1,4 +1,4 @@
-//! Main egui MDI multi-window application for OpenROS Desk.
+//! Main WinBox 4-style MDI application for OpenROS Desk (with floating flyout menus).
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver};
@@ -15,7 +15,7 @@ use crate::store::{DeskStore, SavedRouter};
 use crate::telemetry::{TelemetryHistory, parse_sfp_monitor};
 use crate::theme;
 use crate::windows::{
-    CrudModal, CveFilter, RouterData, UiScratch, WinAction, WinKind, modal_to_request,
+    CrudModal, CveFilter, MenuGroup, RouterData, UiScratch, WinAction, WinKind, modal_to_request,
     render_crud_modal, render_window_body,
 };
 
@@ -92,9 +92,10 @@ pub struct OpenRosDeskApp {
     pending_pin: Option<PendingPin>,
     connecting: bool,
 
-    // Active session & MDI windows
+    // Active session & WinBox 4-style MDI state
     client: Option<RouterClient>,
     open_windows: Vec<OpenWindow>,
+    active_flyout: Option<(MenuGroup, f32)>,
     active_modal: Option<CrudModal>,
     status_msg: Option<(String, bool)>,
     busy: bool,
@@ -106,6 +107,7 @@ pub struct OpenRosDeskApp {
     chart_iface: String,
     data: RouterData,
     table_filters: BTreeMap<String, String>,
+    selected_ids: BTreeMap<String, String>,
 
     // Security & tools state
     cve_filter: CveFilter,
@@ -144,6 +146,7 @@ impl OpenRosDeskApp {
             connecting: false,
             client: None,
             open_windows: Vec::new(),
+            active_flyout: None,
             active_modal: None,
             status_msg: None,
             busy: false,
@@ -153,6 +156,7 @@ impl OpenRosDeskApp {
             chart_iface: String::new(),
             data: RouterData::default(),
             table_filters: BTreeMap::new(),
+            selected_ids: BTreeMap::new(),
             cve_filter: CveFilter::All,
             cve_layer: "all".into(),
             term_input: String::new(),
@@ -168,17 +172,18 @@ impl OpenRosDeskApp {
     }
 
     fn open_or_focus(&mut self, kind: WinKind) {
+        self.active_flyout = None;
         if let Some(w) = self.open_windows.iter_mut().find(|w| w.kind == kind) {
             w.collapsed = false;
             return;
         }
         let n = self.open_windows.len() as f32;
-        let offset = (n % 8.0) * 28.0;
-        let default_pos = [216.0 + offset, 58.0 + offset];
+        let offset = (n % 8.0) * 26.0;
+        let pos = [176.0 + offset, 52.0 + offset];
         self.open_windows.push(OpenWindow {
             kind: kind.clone(),
-            pos: Some(default_pos),
-            force_pos: Some(default_pos),
+            pos: Some(pos),
+            force_pos: Some(pos),
             force_size: None,
             collapsed: false,
         });
@@ -205,10 +210,11 @@ impl OpenRosDeskApp {
         for (i, w) in self.open_windows.iter_mut().enumerate() {
             let c = (i % cols) as f32;
             let r = (i / cols) as f32;
-            let x = avail.min.x + pad + c * (cell_w + pad);
-            let y = avail.min.y + pad + r * (cell_h + pad);
             w.collapsed = false;
-            w.force_pos = Some([x, y]);
+            w.force_pos = Some([
+                avail.min.x + pad + c * (cell_w + pad),
+                avail.min.y + pad + r * (cell_h + pad),
+            ]);
             w.force_size = Some([cell_w, cell_h]);
         }
     }
@@ -310,26 +316,25 @@ impl OpenRosDeskApp {
                     self.record_overview(overview);
                     self.client = Some(client);
                     self.open_windows.clear();
-                    // Open Dashboard + Interfaces side-by-side by default (MDI feel).
+                    self.active_flyout = None;
+                    // Match WinBox 4 default layout: Address List + Terminal side-by-side at bottom!
                     self.open_windows.push(OpenWindow {
-                        kind: WinKind::Dashboard,
-                        pos: Some([212.0, 56.0]),
-                        force_pos: Some([212.0, 56.0]),
-                        force_size: Some([560.0, 490.0]),
+                        kind: WinKind::IpAddresses,
+                        pos: Some([176.0, 410.0]),
+                        force_pos: Some([176.0, 410.0]),
+                        force_size: Some([590.0, 320.0]),
                         collapsed: false,
                     });
                     self.open_windows.push(OpenWindow {
-                        kind: WinKind::Interfaces,
-                        pos: Some([784.0, 56.0]),
-                        force_pos: Some([784.0, 56.0]),
-                        force_size: Some([560.0, 320.0]),
+                        kind: WinKind::Terminal,
+                        pos: Some([780.0, 410.0]),
+                        force_pos: Some([780.0, 410.0]),
+                        force_size: Some([580.0, 320.0]),
                         collapsed: false,
                     });
+                    self.refresh_window(&WinKind::IpAddresses);
                     self.last_poll = Instant::now();
-                    self.status_msg = Some((
-                        "Terhubung. Klik menu kiri untuk membuka multi-window.".into(),
-                        false,
-                    ));
+                    self.status_msg = None;
                     self.pending_pin = None;
                 }
                 Err(RequestError::Tls(TlsError::UntrustedFirstUse { fingerprint })) => {
@@ -347,9 +352,7 @@ impl OpenRosDeskApp {
                         actual,
                     });
                 }
-                Err(err) => {
-                    self.launcher_error = Some(err.to_string());
-                }
+                Err(err) => self.launcher_error = Some(err.to_string()),
             }
         }
 
@@ -364,12 +367,12 @@ impl OpenRosDeskApp {
                     match kind {
                         WinKind::IpAddresses => self.data.ip_addresses = arr,
                         WinKind::IpRoutes => self.data.routes = arr,
-                        WinKind::IpArp => self.data.arp = arr,
-                        WinKind::IpDhcpLeases => self.data.dhcp_leases = arr,
-                        WinKind::IpDnsStatic => self.data.dns_static = arr,
                         WinKind::FirewallFilter => self.data.firewall_rules = arr,
                         WinKind::SystemUsers => self.data.users = arr,
                         WinKind::Log => self.data.logs = arr,
+                        WinKind::Generic { endpoint, .. } => {
+                            self.data.generic_tables.insert(endpoint, arr);
+                        }
                         _ => {}
                     }
                 }
@@ -381,7 +384,6 @@ impl OpenRosDeskApp {
                         .unwrap_or("")
                         .to_string();
                     self.data.sfp_map.insert(iface.clone(), (parsed, raw));
-                    self.status_msg = Some((format!("SFP DDM {iface} diperbarui."), false));
                 }
                 BgEvent::Exec { cmd, res } => match res {
                     Ok(v) => {
@@ -430,10 +432,6 @@ impl OpenRosDeskApp {
         if self.client.is_some()
             && self.auto_poll
             && !self.busy
-            && self
-                .open_windows
-                .iter()
-                .any(|w| matches!(w.kind, WinKind::Dashboard | WinKind::Interfaces))
             && self.last_poll.elapsed() >= Duration::from_secs(2)
         {
             self.last_poll = Instant::now();
@@ -474,18 +472,6 @@ impl OpenRosDeskApp {
                     kind: kind_owned,
                     res: client.get_json("/rest/ip/route"),
                 },
-                WinKind::IpArp => BgEvent::Table {
-                    kind: kind_owned,
-                    res: client.get_json("/rest/ip/arp"),
-                },
-                WinKind::IpDhcpLeases => BgEvent::Table {
-                    kind: kind_owned,
-                    res: client.get_json("/rest/ip/dhcp-server/lease"),
-                },
-                WinKind::IpDnsStatic => BgEvent::Table {
-                    kind: kind_owned,
-                    res: client.get_json("/rest/ip/dns/static"),
-                },
                 WinKind::FirewallFilter => BgEvent::Table {
                     kind: kind_owned,
                     res: client.get_json("/rest/ip/firewall/filter"),
@@ -498,6 +484,13 @@ impl OpenRosDeskApp {
                     kind: kind_owned,
                     res: client.get_json("/rest/log"),
                 },
+                WinKind::Generic { endpoint, .. } => {
+                    let url = endpoint.clone();
+                    BgEvent::Table {
+                        kind: kind_owned,
+                        res: client.get_json(&url),
+                    }
+                }
                 WinKind::Terminal | WinKind::Ping => return,
             };
             let _ = tx.send(ev);
@@ -575,8 +568,7 @@ impl OpenRosDeskApp {
                     if let Some(client) = self.client.clone() {
                         let tx = self.tx.clone();
                         self.busy = true;
-                        self.status_msg =
-                            Some(("Menjalankan scan live OSV / CISA KEV...".into(), false));
+                        self.status_msg = Some(("Scanning OSV / CISA KEV...".into(), false));
                         thread::spawn(move || {
                             let res =
                                 client.post_json("/rest/system/security/cve-kev/scan", &json!({}));
@@ -591,6 +583,7 @@ impl OpenRosDeskApp {
     fn disconnect(&mut self) {
         self.client = None;
         self.open_windows.clear();
+        self.active_flyout = None;
         self.active_modal = None;
         self.data.clear();
         self.telemetry.clear();
@@ -629,7 +622,7 @@ impl OpenRosDeskApp {
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
-                            RichText::new("MDI Multi-Window · Pure Rust · MNDP UDP 5678")
+                            RichText::new("WinBox-Style MDI · Metal/wgpu · MNDP UDP 5678")
                                 .color(theme::MUTED)
                                 .size(12.5),
                         );
@@ -648,7 +641,7 @@ impl OpenRosDeskApp {
                         .inner_margin(18.0)
                         .show(&mut cols[0], |ui| {
                             ui.label(
-                                RichText::new("Koneksi Router")
+                                RichText::new("Connect To Router")
                                     .color(theme::CREAM)
                                     .strong()
                                     .size(17.0),
@@ -666,14 +659,14 @@ impl OpenRosDeskApp {
                                 .num_columns(2)
                                 .spacing([12.0, 8.0])
                                 .show(ui, |ui| {
-                                    ui.label("Nama:");
+                                    ui.label("Note / Name:");
                                     ui.add(
                                         egui::TextEdit::singleline(&mut self.form_name)
                                             .hint_text("Opsional, mis. Core-POP1")
                                             .desired_width(f32::INFINITY),
                                     );
                                     ui.end_row();
-                                    ui.label("Host / IP:");
+                                    ui.label("Connect To:");
                                     ui.add(
                                         egui::TextEdit::singleline(&mut self.form_host)
                                             .desired_width(f32::INFINITY),
@@ -697,7 +690,7 @@ impl OpenRosDeskApp {
                                         }
                                     });
                                     ui.end_row();
-                                    ui.label("Username:");
+                                    ui.label("Login:");
                                     ui.add(
                                         egui::TextEdit::singleline(&mut self.form_user)
                                             .desired_width(f32::INFINITY),
@@ -710,16 +703,9 @@ impl OpenRosDeskApp {
                                             .desired_width(f32::INFINITY),
                                     );
                                     ui.end_row();
-                                    ui.label("Grup:");
+                                    ui.label("Group:");
                                     ui.add(
                                         egui::TextEdit::singleline(&mut self.form_group)
-                                            .hint_text("Opsional")
-                                            .desired_width(f32::INFINITY),
-                                    );
-                                    ui.end_row();
-                                    ui.label("Catatan:");
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.form_note)
                                             .hint_text("Opsional")
                                             .desired_width(f32::INFINITY),
                                     );
@@ -735,7 +721,7 @@ impl OpenRosDeskApp {
                             ui.horizontal(|ui| {
                                 let btn = egui::Button::new(
                                     RichText::new(if self.connecting {
-                                        "Menghubungkan..."
+                                        "Connecting..."
                                     } else {
                                         "Connect"
                                     })
@@ -747,7 +733,7 @@ impl OpenRosDeskApp {
                                 if ui.add_enabled(!self.connecting, btn).clicked() {
                                     self.start_connect(None);
                                 }
-                                if ui.button("Simpan Router").clicked() {
+                                if ui.button("Add/Update").clicked() {
                                     match self.build_saved_router() {
                                         Ok(r) => {
                                             self.store.upsert_router(r);
@@ -773,13 +759,13 @@ impl OpenRosDeskApp {
                                 ui.selectable_value(
                                     &mut self.launcher_tab,
                                     LauncherTab::Saved,
-                                    format!("Saved Routers ({})", self.store.routers.len()),
+                                    format!("Saved ({})", self.store.routers.len()),
                                 );
                                 let neighbors = self.mndp.snapshot();
                                 ui.selectable_value(
                                     &mut self.launcher_tab,
                                     LauncherTab::Neighbors,
-                                    format!("Neighbors MNDP ({})", neighbors.len()),
+                                    format!("Neighbors ({})", neighbors.len()),
                                 );
                             });
                             ui.separator();
@@ -823,7 +809,7 @@ impl OpenRosDeskApp {
                                 self.pending_pin = None;
                                 self.start_connect(Some(fingerprint));
                             }
-                            if ui.button("Batal").clicked() {
+                            if ui.button("Cancel").clicked() {
                                 self.pending_pin = None;
                             }
                         });
@@ -837,13 +823,13 @@ impl OpenRosDeskApp {
                             theme::ERR_RED,
                             format!("Sertifikat {endpoint} BERBEDA dari pin tersimpan!"),
                         );
-                        ui.monospace(format!("Lama: {}", format_fingerprint(&expected)));
-                        ui.monospace(format!("Baru: {}", format_fingerprint(&actual)));
+                        ui.monospace(format!("Old: {}", format_fingerprint(&expected)));
+                        ui.monospace(format!("New: {}", format_fingerprint(&actual)));
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
                             if ui
                                 .button(
-                                    RichText::new("Perbarui Pin & Connect")
+                                    RichText::new("Update Pin & Connect")
                                         .color(theme::WARN_AMBER)
                                         .strong(),
                                 )
@@ -852,7 +838,7 @@ impl OpenRosDeskApp {
                                 self.pending_pin = None;
                                 self.start_connect(Some(actual));
                             }
-                            if ui.button("Batal").clicked() {
+                            if ui.button("Cancel").clicked() {
                                 self.pending_pin = None;
                             }
                         });
@@ -865,7 +851,7 @@ impl OpenRosDeskApp {
     fn render_saved_routers(&mut self, ui: &mut Ui) {
         ui.add(
             egui::TextEdit::singleline(&mut self.search_saved)
-                .hint_text("Cari nama / host / grup...")
+                .hint_text("Filter name / host / group...")
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(6.0);
@@ -886,7 +872,6 @@ impl OpenRosDeskApp {
                 })
                 .cloned()
                 .collect();
-
             if matching.is_empty() {
                 ui.colored_label(theme::MUTED, "Belum ada router tersimpan.");
                 return;
@@ -897,8 +882,8 @@ impl OpenRosDeskApp {
                 egui::Frame::new()
                     .fill(theme::BG)
                     .stroke(Stroke::new(1.0_f32, theme::BORDER))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(10.0)
+                    .corner_radius(CornerRadius::same(7))
+                    .inner_margin(9.0)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
@@ -908,12 +893,12 @@ impl OpenRosDeskApp {
                                         ui.label(
                                             RichText::new(format!("[{}]", r.group))
                                                 .color(theme::ORANGE)
-                                                .size(12.0),
+                                                .size(11.5),
                                         );
                                     }
                                     if pinned {
                                         ui.label(
-                                            RichText::new("PIN").color(theme::OK_GREEN).size(11.0),
+                                            RichText::new("PIN").color(theme::OK_GREEN).size(10.5),
                                         );
                                     }
                                 });
@@ -925,10 +910,10 @@ impl OpenRosDeskApp {
                                 );
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.button("Hapus").clicked() {
+                                if ui.button("×").clicked() {
                                     delete_key = Some(key.clone());
                                 }
-                                if ui.button("Pakai").clicked() {
+                                if ui.button("Use").clicked() {
                                     load_item = Some(r.clone());
                                 }
                             });
@@ -956,7 +941,7 @@ impl OpenRosDeskApp {
 
     fn render_neighbors(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            if ui.button("Scan Probe").clicked() {
+            if ui.button("Refresh").clicked() {
                 self.mndp.send_probe();
             }
             if ui.button("Clear").clicked() {
@@ -1008,7 +993,7 @@ impl OpenRosDeskApp {
                             ui.label(&n.version);
                         });
                         row.col(|ui| {
-                            if ui.small_button("Pilih").clicked() {
+                            if ui.small_button("Use").clicked() {
                                 picked = Some(n.clone());
                             }
                         });
@@ -1030,29 +1015,46 @@ impl OpenRosDeskApp {
     }
 
     fn render_workspace(&mut self, ctx: &egui::Context) {
-        let identity = self
-            .data
-            .overview
-            .as_ref()
+        let ov = self.data.overview.as_ref();
+        let identity = ov
             .and_then(|v| v.get("identity"))
             .and_then(Value::as_str)
-            .unwrap_or("OpenROS")
+            .unwrap_or("openros")
             .to_string();
-        let version = self
-            .data
-            .overview
-            .as_ref()
+        let version = ov
             .and_then(|v| v.get("version"))
             .and_then(Value::as_str)
             .unwrap_or("-")
             .to_string();
-        let safe_mode = self
-            .data
-            .overview
-            .as_ref()
+        let safe_mode = ov
             .and_then(|v| v.get("safe_mode"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let res = ov.and_then(|v| v.get("resources"));
+        let arch = res
+            .and_then(|r| r.get("architecture"))
+            .and_then(Value::as_str)
+            .unwrap_or("x86_64")
+            .to_string();
+        let cpu_count = res
+            .and_then(|r| r.get("cpu_count"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let total_mib = res
+            .and_then(|r| r.get("total_memory_kib"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as f64
+            / 1024.0;
+        let free_mib = res
+            .and_then(|r| r.get("free_memory_kib"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as f64
+            / 1024.0;
+        let used_mib = (total_mib - free_mib).max(0.0);
+        let uptime_s = res
+            .and_then(|r| r.get("uptime_secs"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u32;
         let endpoint = self
             .client
             .as_ref()
@@ -1062,44 +1064,49 @@ impl OpenRosDeskApp {
         let mut want_tile = false;
         let mut want_close_all = false;
 
-        // Top Bar
-        egui::TopBottomPanel::top("ws_top")
-            .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(8.0))
+        // ── WinBox 4-style Top Bar ──
+        egui::TopBottomPanel::top("wb_top")
+            .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(6.0))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    theme::draw_brand_logo(ui, 22.0);
+                    ui.add_space(4.0);
+                    theme::draw_brand_logo(ui, 20.0);
                     ui.label(
                         RichText::new("OpenROS")
                             .color(theme::CREAM)
                             .strong()
-                            .size(16.0),
+                            .size(15.0),
                     );
                     ui.label(
                         RichText::new("Desk")
                             .color(theme::ORANGE)
                             .strong()
-                            .size(16.0),
+                            .size(15.0),
                     );
                     ui.separator();
-                    ui.label(RichText::new(&identity).strong().color(theme::CREAM));
+                    ui.label(RichText::new("Workspace:").color(theme::MUTED).size(12.0));
+                    ui.label(RichText::new("<own>").color(theme::CREAM).size(12.0));
+                    ui.separator();
                     ui.label(
-                        RichText::new(format!("{endpoint} · v{version}"))
+                        RichText::new(format!("🗖 {}", self.open_windows.len()))
                             .color(theme::MUTED)
-                            .monospace()
                             .size(12.0),
                     );
-                    if safe_mode {
-                        ui.label(
-                            RichText::new(" SAFE MODE ")
-                                .background_color(theme::WARN_AMBER)
-                                .color(theme::BG)
-                                .strong(),
-                        );
-                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("Disconnect").clicked() {
                             self.disconnect();
                         }
+                        if safe_mode {
+                            ui.label(
+                                RichText::new(" Safe Mode ")
+                                    .background_color(theme::WARN_AMBER)
+                                    .color(theme::BG)
+                                    .strong(),
+                            );
+                        } else {
+                            ui.label(RichText::new("Safe Mode").color(theme::MUTED).size(12.0));
+                        }
+                        ui.separator();
                         if ui.button("Close All").clicked() {
                             want_close_all = true;
                         }
@@ -1114,40 +1121,60 @@ impl OpenRosDeskApp {
                 });
             });
 
-        // Bottom MDI Taskbar (list of open windows + status)
+        // ── WinBox 4-style Bottom Status Bar ──
         let mut focus_idx: Option<usize> = None;
-        egui::TopBottomPanel::bottom("ws_taskbar")
-            .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(6.0))
+        egui::TopBottomPanel::bottom("wb_status")
+            .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(5.0))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    for (i, w) in self.open_windows.iter().enumerate() {
-                        let label = if w.collapsed {
-                            format!("▸ {}", w.kind.title())
-                        } else {
-                            w.kind.title()
-                        };
-                        let btn = egui::Button::new(RichText::new(label).size(12.0).color(
-                            if w.collapsed {
-                                theme::MUTED
-                            } else {
-                                theme::CREAM
-                            },
+                    ui.label(RichText::new(&identity).strong().color(theme::CREAM).size(11.5));
+                    ui.label(
+                        RichText::new(format!(
+                            "{endpoint} / {arch} / OpenROS-Rust {version}"
                         ))
-                        .fill(if w.collapsed {
-                            theme::BG
-                        } else {
-                            theme::PANEL_HOVER
-                        })
-                        .stroke(Stroke::new(
-                            1.0_f32,
-                            if w.collapsed {
-                                theme::BORDER
+                        .color(theme::MUTED)
+                        .monospace()
+                        .size(11.0),
+                    );
+                    ui.separator();
+                    ui.label(
+                        RichText::new(format!(
+                            "CPU {cpu_count}c  |  RAM {free_mib:.1} / {used_mib:.1} / {total_mib:.1} MiB  |  {}",
+                            format_uptime(uptime_s)
+                        ))
+                        .color(theme::CREAM)
+                        .monospace()
+                        .size(11.0),
+                    );
+                    if !self.open_windows.is_empty() {
+                        ui.separator();
+                        for (i, w) in self.open_windows.iter().enumerate() {
+                            let lbl = w.kind.title();
+                            let b = egui::Button::new(
+                                RichText::new(lbl)
+                                    .size(11.0)
+                                    .color(if w.collapsed {
+                                        theme::MUTED
+                                    } else {
+                                        theme::CREAM
+                                    }),
+                            )
+                            .fill(if w.collapsed {
+                                theme::BG
                             } else {
-                                theme::ORANGE
-                            },
-                        ));
-                        if ui.add(btn).clicked() {
-                            focus_idx = Some(i);
+                                theme::PANEL_HOVER
+                            })
+                            .stroke(Stroke::new(
+                                1.0_f32,
+                                if w.collapsed {
+                                    theme::BORDER
+                                } else {
+                                    theme::ORANGE
+                                },
+                            ));
+                            if ui.add(b).clicked() {
+                                focus_idx = Some(i);
+                            }
                         }
                     }
                     if let Some((msg, is_err)) = &self.status_msg {
@@ -1158,7 +1185,7 @@ impl OpenRosDeskApp {
                                 } else {
                                     theme::OK_GREEN
                                 },
-                                RichText::new(msg).size(12.0),
+                                RichText::new(msg).size(11.0),
                             );
                         });
                     }
@@ -1174,72 +1201,166 @@ impl OpenRosDeskApp {
             self.open_windows.clear();
         }
 
-        // Left WinBox-style grouped sidebar menu tree
+        // ── WinBox 4-style Left Sidebar (with floating flyout submenus!) ──
         let mut to_open: Option<WinKind> = None;
-        egui::SidePanel::left("ws_menu")
+        let mut toggle_flyout: Option<(MenuGroup, f32)> = None;
+
+        let side_resp = egui::SidePanel::left("wb_menu")
             .resizable(false)
-            .default_width(188.0)
-            .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(8.0))
+            .exact_width(156.0)
+            .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(6.0))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    let mut nav_btn = |ui: &mut Ui, label: &str, kind: WinKind| {
+                    let mut leaf = |ui: &mut Ui, label: &str, kind: WinKind| {
                         let is_open = self.open_windows.iter().any(|w| w.kind == kind);
-                        let btn = egui::Button::new(
-                            RichText::new(label)
-                                .color(if is_open { theme::ORANGE } else { theme::CREAM })
-                                .size(13.0),
-                        )
-                        .fill(theme::PANEL)
-                        .min_size(egui::vec2(ui.available_width(), 24.0));
-                        if ui.add(btn).clicked() {
+                        let resp = ui.add_sized(
+                            [ui.available_width(), 24.0],
+                            egui::Button::new(
+                                RichText::new(label)
+                                    .color(if is_open { theme::ORANGE } else { theme::CREAM })
+                                    .size(12.5),
+                            )
+                            .fill(if is_open {
+                                theme::PANEL_HOVER
+                            } else {
+                                theme::PANEL
+                            })
+                            .stroke(Stroke::NONE),
+                        );
+                        if resp.clicked() {
                             to_open = Some(kind);
                         }
                     };
 
-                    nav_btn(ui, "Resources & Graphs", WinKind::Dashboard);
-                    nav_btn(ui, "Interfaces", WinKind::Interfaces);
+                    let mut group = |ui: &mut Ui, g: MenuGroup| {
+                        let active = self.active_flyout.is_some_and(|(cur, _)| cur == g);
+                        let resp = ui.add_sized(
+                            [ui.available_width(), 24.0],
+                            egui::Button::new(
+                                RichText::new(format!("{:<13}›", g.label()))
+                                    .color(if active { theme::ORANGE } else { theme::CREAM })
+                                    .size(12.5),
+                            )
+                            .fill(if active {
+                                theme::PANEL_HOVER
+                            } else {
+                                theme::PANEL
+                            })
+                            .stroke(Stroke::NONE),
+                        );
+                        if resp.clicked() {
+                            toggle_flyout = Some((g, resp.rect.min.y));
+                        }
+                    };
+
+                    leaf(ui, "Quick Set", WinKind::Dashboard);
+                    leaf(
+                        ui,
+                        "User Manager",
+                        WinKind::generic(
+                            "User Manager",
+                            "/rest/generic/user-manager/user",
+                            &[".id", "name", "profile", "shared-users"],
+                            &["ID", "Username", "Profile", "Shared Users"],
+                        ),
+                    );
+                    leaf(ui, "Interfaces", WinKind::Interfaces);
+                    leaf(
+                        ui,
+                        "WireGuard",
+                        WinKind::generic(
+                            "WireGuard",
+                            "/rest/generic/interface/wireguard",
+                            &[".id", "name", "listen-port", "mtu", "public-key"],
+                            &["ID", "Name", "Port", "MTU", "Public Key"],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Bridge",
+                        WinKind::generic(
+                            "Bridge",
+                            "/rest/interface/bridge",
+                            &[".id", "name", "mtu", "vlan-filtering", "disabled"],
+                            &["ID", "Name", "MTU", "VLAN Filter", "Disabled"],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "PPP",
+                        WinKind::generic(
+                            "PPP Secrets",
+                            "/rest/ppp/secret",
+                            &[".id", "name", "service", "profile", "disabled"],
+                            &["ID", "Name", "Service", "Profile", "Disabled"],
+                        ),
+                    );
                     ui.separator();
-
-                    egui::CollapsingHeader::new(RichText::new("IP").strong().color(theme::CREAM))
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            nav_btn(ui, "Addresses", WinKind::IpAddresses);
-                            nav_btn(ui, "Routes", WinKind::IpRoutes);
-                            nav_btn(ui, "ARP", WinKind::IpArp);
-                            nav_btn(ui, "DHCP Leases", WinKind::IpDhcpLeases);
-                            nav_btn(ui, "DNS Static", WinKind::IpDnsStatic);
-                            nav_btn(ui, "Firewall Filter", WinKind::FirewallFilter);
-                        });
-
-                    egui::CollapsingHeader::new(
-                        RichText::new("System").strong().color(theme::CREAM),
-                    )
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        nav_btn(ui, "Users", WinKind::SystemUsers);
-                        nav_btn(ui, "License (MIT)", WinKind::SystemLicense);
-                    });
-
-                    egui::CollapsingHeader::new(
-                        RichText::new("Tools").strong().color(theme::CREAM),
-                    )
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        nav_btn(ui, "Log", WinKind::Log);
-                        nav_btn(ui, "New Terminal", WinKind::Terminal);
-                        nav_btn(ui, "Ping", WinKind::Ping);
-                    });
-
+                    group(ui, MenuGroup::Ip);
+                    group(ui, MenuGroup::Ipv6);
+                    group(ui, MenuGroup::Mpls);
+                    group(ui, MenuGroup::Routing);
+                    group(ui, MenuGroup::System);
                     ui.separator();
-                    nav_btn(ui, "Security CVE/KEV", WinKind::Security);
+                    leaf(
+                        ui,
+                        "Queues",
+                        WinKind::generic(
+                            "Simple Queues",
+                            "/rest/queue/simple",
+                            &[".id", "name", "target", "max-limit", "disabled"],
+                            &["ID", "Name", "Target", "Max Limit", "Disabled"],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Files",
+                        WinKind::generic(
+                            "File List",
+                            "/rest/file",
+                            &[".id", "name", "type", "size"],
+                            &["ID", "Name", "Type", "Size"],
+                        ),
+                    );
+                    leaf(ui, "Log", WinKind::Log);
+                    leaf(ui, "New Terminal", WinKind::Terminal);
+                    leaf(
+                        ui,
+                        "RADIUS",
+                        WinKind::generic(
+                            "RADIUS",
+                            "/rest/radius",
+                            &[".id", "service", "address", "disabled"],
+                            &["ID", "Service", "Address", "Disabled"],
+                        ),
+                    );
+                    group(ui, MenuGroup::Tools);
+                    leaf(
+                        ui,
+                        "Container",
+                        WinKind::generic(
+                            "Containers",
+                            "/rest/container",
+                            &[".id", "name", "tag", "interface", "status"],
+                            &["ID", "Name", "Tag", "Interface", "Status"],
+                        ),
+                    );
                 });
             });
+        let sidebar_right = side_resp.response.rect.max.x;
 
+        if let Some((g, y)) = toggle_flyout {
+            if self.active_flyout.is_some_and(|(cur, _)| cur == g) {
+                self.active_flyout = None;
+            } else {
+                self.active_flyout = Some((g, y));
+            }
+        }
         if let Some(k) = to_open {
             self.open_or_focus(k);
         }
 
-        // MDI Desktop Background Canvas
+        // ── MDI Desktop Canvas ──
         let mut desk_rect = ctx.screen_rect();
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::BG).inner_margin(0.0))
@@ -1249,7 +1370,7 @@ impl OpenRosDeskApp {
                     ui.centered_and_justified(|ui| {
                         ui.colored_label(
                             theme::MUTED,
-                            "Klik menu di sidebar kiri untuk membuka jendela (MDI multi-window).",
+                            "Klik menu di sidebar kiri (IP ›, Routing ›, System ›, Tools ›) untuk membuka jendela.",
                         );
                     });
                 }
@@ -1259,7 +1380,7 @@ impl OpenRosDeskApp {
             self.tile_windows(desk_rect);
         }
 
-        // Render every open floating egui::Window
+        // ── Floating MDI Windows ──
         let mut pending_actions = Vec::new();
         let mut close_indices = Vec::new();
 
@@ -1287,6 +1408,7 @@ impl OpenRosDeskApp {
                     telemetry: &self.telemetry,
                     chart_iface: &mut self.chart_iface,
                     table_filters: &mut self.table_filters,
+                    selected_ids: &mut self.selected_ids,
                     term_input: &mut self.term_input,
                     term_history: &self.term_history,
                     ping_target: &mut self.ping_target,
@@ -1306,12 +1428,50 @@ impl OpenRosDeskApp {
                 close_indices.push(idx);
             }
         }
-
         for idx in close_indices.into_iter().rev() {
             self.open_windows.remove(idx);
         }
 
-        // Render active CRUD modal window above everything
+        // ── WinBox 4-style Floating Flyout Submenu (rendered on top!) ──
+        if let Some((grp, top_y)) = self.active_flyout {
+            let max_y = (ctx.screen_rect().max.y - 340.0).max(40.0);
+            let fly_y = top_y.min(max_y);
+            let mut picked: Option<WinKind> = None;
+            let area_resp = egui::Area::new(egui::Id::new("wb_flyout"))
+                .order(egui::Order::Foreground)
+                .fixed_pos([sidebar_right + 2.0, fly_y])
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(theme::PANEL)
+                        .stroke(Stroke::new(1.0_f32, theme::BORDER_STRONG))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(6.0)
+                        .show(ui, |ui| {
+                            ui.set_min_width(156.0);
+                            for (lbl, kind) in grp.items() {
+                                let b = egui::Button::new(
+                                    RichText::new(lbl).color(theme::CREAM).size(12.5),
+                                )
+                                .fill(theme::PANEL)
+                                .stroke(Stroke::NONE)
+                                .min_size(egui::vec2(150.0, 22.0));
+                                if ui.add(b).clicked() {
+                                    picked = Some(kind);
+                                }
+                            }
+                        });
+                });
+            if let Some(k) = picked {
+                self.open_or_focus(k);
+            } else if ctx.input(|i| i.pointer.any_click())
+                && let Some(pos) = ctx.input(|i| i.pointer.interact_pos())
+                && !area_resp.response.rect.contains(pos)
+                && pos.x > sidebar_right
+            {
+                self.active_flyout = None;
+            }
+        }
+
         if let Some(modal) = &mut self.active_modal {
             render_crud_modal(ctx, modal, &mut pending_actions);
         }
