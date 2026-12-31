@@ -1,0 +1,1326 @@
+//! MDI floating window definitions, table renderers, and CRUD modal dialogs.
+
+use std::collections::BTreeMap;
+
+use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Stroke, Ui};
+use egui_extras::{Column, TableBuilder};
+use egui_plot::{Bar, BarChart, Legend, Line, Plot, PlotPoints};
+use serde_json::{Value, json};
+
+use crate::mndp::format_uptime;
+use crate::telemetry::{TelemetryHistory, format_bps, format_bytes, parse_numeric_prefix};
+use crate::theme;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum WinKind {
+    Dashboard,
+    Interfaces,
+    Sfp(String),
+    IpAddresses,
+    IpRoutes,
+    IpArp,
+    IpDhcpLeases,
+    IpDnsStatic,
+    FirewallFilter,
+    SystemUsers,
+    SystemLicense,
+    Log,
+    Terminal,
+    Ping,
+    Security,
+}
+
+impl WinKind {
+    pub fn title(&self) -> String {
+        match self {
+            Self::Dashboard => "Resources & Graphs".into(),
+            Self::Interfaces => "Interfaces".into(),
+            Self::Sfp(iface) => format!("SFP DDM — {iface}"),
+            Self::IpAddresses => "IP → Addresses".into(),
+            Self::IpRoutes => "IP → Routes".into(),
+            Self::IpArp => "IP → ARP".into(),
+            Self::IpDhcpLeases => "IP → DHCP Leases".into(),
+            Self::IpDnsStatic => "IP → DNS Static".into(),
+            Self::FirewallFilter => "Firewall → Filter Rules".into(),
+            Self::SystemUsers => "System → Users".into(),
+            Self::SystemLicense => "System → License (MIT)".into(),
+            Self::Log => "Log".into(),
+            Self::Terminal => "New Terminal".into(),
+            Self::Ping => "Tools → Ping".into(),
+            Self::Security => "Security → SBOM / CVE / KEV".into(),
+        }
+    }
+
+    pub fn id_str(&self) -> String {
+        match self {
+            Self::Sfp(iface) => format!("mdi_sfp_{iface}"),
+            _ => format!("mdi_{}", self.title()),
+        }
+    }
+
+    pub fn default_size(&self) -> [f32; 2] {
+        match self {
+            Self::Dashboard => [640.0, 500.0],
+            Self::Interfaces => [680.0, 320.0],
+            Self::Sfp(_) => [560.0, 340.0],
+            Self::IpAddresses => [560.0, 300.0],
+            Self::IpRoutes => [580.0, 300.0],
+            Self::IpArp => [540.0, 290.0],
+            Self::IpDhcpLeases => [600.0, 300.0],
+            Self::IpDnsStatic => [540.0, 280.0],
+            Self::FirewallFilter => [660.0, 320.0],
+            Self::SystemUsers => [520.0, 280.0],
+            Self::SystemLicense => [500.0, 310.0],
+            Self::Log => [680.0, 300.0],
+            Self::Terminal => [640.0, 340.0],
+            Self::Ping => [500.0, 300.0],
+            Self::Security => [780.0, 500.0],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CveFilter {
+    All,
+    KevOnly,
+    Critical,
+    High,
+    Other,
+}
+
+#[derive(Debug, Clone)]
+pub enum CrudModal {
+    AddIpAddress {
+        address: String,
+        interface: String,
+        comment: String,
+    },
+    AddRoute {
+        dst: String,
+        gateway: String,
+        distance: String,
+        comment: String,
+    },
+    AddFirewallRule {
+        chain: String,
+        action: String,
+        protocol: String,
+        dst_port: String,
+        comment: String,
+    },
+    AddUser {
+        name: String,
+        group: String,
+        password: String,
+    },
+}
+
+impl CrudModal {
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::AddIpAddress { .. } => "New Address",
+            Self::AddRoute { .. } => "New Route",
+            Self::AddFirewallRule { .. } => "New Firewall Filter Rule",
+            Self::AddUser { .. } => "New User",
+        }
+    }
+}
+
+/// Actions emitted by floating windows back to the MDI controller.
+pub enum WinAction {
+    Refresh(WinKind),
+    OpenSfp(String),
+    OpenModal(CrudModal),
+    DeleteItem {
+        endpoint: String,
+        ok_msg: String,
+        refresh: WinKind,
+    },
+    SubmitModal(CrudModal),
+    CloseModal,
+    RunTerminal(String),
+    RunPing(String),
+    RunCveScan,
+}
+
+#[derive(Default)]
+pub struct RouterData {
+    pub overview: Option<Value>,
+    pub license: Option<Value>,
+    pub ip_addresses: Vec<Value>,
+    pub routes: Vec<Value>,
+    pub arp: Vec<Value>,
+    pub dhcp_leases: Vec<Value>,
+    pub dns_static: Vec<Value>,
+    pub firewall_rules: Vec<Value>,
+    pub users: Vec<Value>,
+    pub logs: Vec<Value>,
+    pub security: Option<Value>,
+    pub sfp_map: BTreeMap<String, (BTreeMap<String, String>, String)>,
+}
+
+impl RouterData {
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+pub struct UiScratch<'a> {
+    pub telemetry: &'a TelemetryHistory,
+    pub chart_iface: &'a mut String,
+    pub table_filters: &'a mut BTreeMap<String, String>,
+    pub term_input: &'a mut String,
+    pub term_history: &'a [(String, String, bool)],
+    pub ping_target: &'a mut String,
+    pub ping_output: &'a str,
+    pub cve_filter: &'a mut CveFilter,
+    pub cve_layer: &'a mut String,
+    pub busy: bool,
+}
+
+pub fn json_str(v: &Value, key: &str) -> String {
+    match v.get(key) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+pub fn metric_card(ui: &mut Ui, label: &str, value: &str, value_color: Color32) {
+    egui::Frame::new()
+        .fill(theme::BG)
+        .stroke(Stroke::new(1.0_f32, theme::BORDER))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(10.0)
+        .show(ui, |ui| {
+            ui.label(RichText::new(label).color(theme::MUTED).size(11.5));
+            ui.label(RichText::new(value).color(value_color).strong().size(16.5));
+        });
+}
+
+fn compact_toolbar(
+    ui: &mut Ui,
+    kind: &WinKind,
+    add_modal: Option<CrudModal>,
+    filter_val: Option<&mut String>,
+    out: &mut Vec<WinAction>,
+) {
+    ui.horizontal(|ui| {
+        if let Some(m) = add_modal
+            && ui
+                .button(RichText::new("+").color(theme::BG).strong())
+                .on_hover_text("Add new entry")
+                .clicked()
+        {
+            out.push(WinAction::OpenModal(m));
+        }
+        if ui.button("↻").on_hover_text("Refresh").clicked() {
+            out.push(WinAction::Refresh(kind.clone()));
+        }
+        if let Some(f) = filter_val {
+            ui.separator();
+            ui.add(
+                egui::TextEdit::singleline(f)
+                    .hint_text("Filter...")
+                    .desired_width(150.0),
+            );
+        }
+    });
+    ui.separator();
+}
+
+pub fn render_window_body(
+    ui: &mut Ui,
+    kind: &WinKind,
+    data: &RouterData,
+    scratch: &mut UiScratch<'_>,
+    out: &mut Vec<WinAction>,
+) {
+    match kind {
+        WinKind::Dashboard => render_dashboard(ui, data, scratch),
+        WinKind::Interfaces => render_interfaces(ui, data, scratch, out),
+        WinKind::Sfp(iface) => render_sfp(ui, iface, data, out),
+        WinKind::IpAddresses => render_ip_addresses(ui, data, scratch, out),
+        WinKind::IpRoutes => render_routes(ui, data, scratch, out),
+        WinKind::IpArp => render_simple_table(
+            ui,
+            kind,
+            &data.arp,
+            &[".id", "address", "mac-address", "interface", "comment"],
+            &["ID", "IP Address", "MAC", "Interface", "Comment"],
+            None,
+            None,
+            scratch,
+            out,
+        ),
+        WinKind::IpDhcpLeases => render_simple_table(
+            ui,
+            kind,
+            &data.dhcp_leases,
+            &[".id", "address", "mac-address", "host-name", "status"],
+            &["ID", "Address", "MAC", "Host", "Status"],
+            None,
+            None,
+            scratch,
+            out,
+        ),
+        WinKind::IpDnsStatic => render_simple_table(
+            ui,
+            kind,
+            &data.dns_static,
+            &[".id", "name", "address", "type", "ttl"],
+            &["ID", "Name", "Address", "Type", "TTL"],
+            None,
+            None,
+            scratch,
+            out,
+        ),
+        WinKind::FirewallFilter => render_simple_table(
+            ui,
+            kind,
+            &data.firewall_rules,
+            &[".id", "chain", "action", "protocol", "dst-port", "comment"],
+            &["ID", "Chain", "Action", "Proto", "Dst Port", "Comment"],
+            Some(CrudModal::AddFirewallRule {
+                chain: "input".into(),
+                action: "accept".into(),
+                protocol: "tcp".into(),
+                dst_port: String::new(),
+                comment: String::new(),
+            }),
+            Some("/rest/ip/firewall/filter"),
+            scratch,
+            out,
+        ),
+        WinKind::SystemUsers => render_simple_table(
+            ui,
+            kind,
+            &data.users,
+            &[".id", "name", "group", "disabled"],
+            &["ID", "Name", "Group", "Disabled"],
+            Some(CrudModal::AddUser {
+                name: String::new(),
+                group: "read".into(),
+                password: String::new(),
+            }),
+            Some("/rest/user"),
+            scratch,
+            out,
+        ),
+        WinKind::SystemLicense => render_license(ui, data, out),
+        WinKind::Log => render_log(ui, data, scratch, out),
+        WinKind::Terminal => render_terminal(ui, scratch, out),
+        WinKind::Ping => render_ping(ui, scratch, out),
+        WinKind::Security => render_security(ui, data, scratch, out),
+    }
+}
+
+fn render_dashboard(ui: &mut Ui, data: &RouterData, scratch: &mut UiScratch<'_>) {
+    let Some(ov) = &data.overview else {
+        ui.colored_label(theme::MUTED, "Memuat data...");
+        return;
+    };
+    let res = ov.get("resources");
+    let uptime = res
+        .and_then(|r| r.get("uptime_secs"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let total_kib = res
+        .and_then(|r| r.get("total_memory_kib"))
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    let free_kib = res
+        .and_then(|r| r.get("free_memory_kib"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let used_kib = total_kib.saturating_sub(free_kib);
+    let used_ratio = used_kib as f32 / total_kib.max(1) as f32;
+    let cpu_count = res
+        .and_then(|r| r.get("cpu_count"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let kernel = res
+        .and_then(|r| r.get("kernel"))
+        .and_then(Value::as_str)
+        .unwrap_or("-");
+    let arch = res
+        .and_then(|r| r.get("architecture"))
+        .and_then(Value::as_str)
+        .unwrap_or("-");
+    let iface_names: Vec<String> = ov
+        .get("interfaces")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|i| i.get("name").and_then(Value::as_str).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    ui.columns(4, |cols| {
+        metric_card(
+            &mut cols[0],
+            "Uptime",
+            &format_uptime(uptime as u32),
+            theme::CREAM,
+        );
+        metric_card(
+            &mut cols[1],
+            "CPU / Arch",
+            &format!("{cpu_count}c ({arch})"),
+            theme::CREAM,
+        );
+        metric_card(
+            &mut cols[2],
+            "RAM Used",
+            &format!("{:.1}%", used_ratio * 100.0),
+            if used_ratio > 0.85 {
+                theme::ERR_RED
+            } else {
+                theme::ORANGE
+            },
+        );
+        metric_card(
+            &mut cols[3],
+            "Interfaces",
+            &format!("{}", iface_names.len()),
+            theme::CREAM,
+        );
+    });
+    ui.add_space(6.0);
+    ui.add(
+        egui::ProgressBar::new(used_ratio)
+            .text(format!(
+                "{:.1} / {:.1} MiB · bebas {:.1} MiB · Kernel {kernel}",
+                used_kib as f64 / 1024.0,
+                total_kib as f64 / 1024.0,
+                free_kib as f64 / 1024.0
+            ))
+            .fill(if used_ratio > 0.85 {
+                theme::ERR_RED
+            } else {
+                theme::ORANGE
+            }),
+    );
+    ui.add_space(6.0);
+    let mem_pts: PlotPoints = scratch
+        .telemetry
+        .mem_pct
+        .iter()
+        .map(|&(t, y)| [t, y])
+        .collect();
+    Plot::new("mdi_mem_plot")
+        .height(130.0)
+        .include_y(0.0)
+        .include_y(100.0)
+        .allow_drag(false)
+        .allow_zoom(false)
+        .show(ui, |plot_ui| {
+            plot_ui.line(
+                Line::new(mem_pts)
+                    .name("RAM %")
+                    .color(theme::ORANGE)
+                    .width(2.0_f32)
+                    .fill(0.0_f32),
+            );
+        });
+
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Traffic").color(theme::ORANGE).strong());
+        egui::ComboBox::from_id_salt("mdi_chart_iface")
+            .selected_text(if scratch.chart_iface.is_empty() {
+                "-"
+            } else {
+                scratch.chart_iface.as_str()
+            })
+            .show_ui(ui, |ui| {
+                for name in &iface_names {
+                    ui.selectable_value(scratch.chart_iface, name.clone(), name);
+                }
+            });
+        let (rx_bps, tx_bps) = scratch.telemetry.latest_iface_bps(scratch.chart_iface);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(
+                RichText::new(format!("TX {}", format_bps(tx_bps)))
+                    .color(theme::ORANGE)
+                    .monospace()
+                    .size(12.0),
+            );
+            ui.label(
+                RichText::new(format!("RX {}", format_bps(rx_bps)))
+                    .color(theme::RX_CYAN)
+                    .monospace()
+                    .size(12.0),
+            );
+        });
+    });
+    let (rx_pts, tx_pts): (Vec<[f64; 2]>, Vec<[f64; 2]>) = scratch
+        .telemetry
+        .interfaces
+        .get(scratch.chart_iface.as_str())
+        .map(|s| {
+            (
+                s.points
+                    .iter()
+                    .map(|&(t, rx, _)| [t, rx / 1_000_000.0])
+                    .collect(),
+                s.points
+                    .iter()
+                    .map(|&(t, _, tx)| [t, tx / 1_000_000.0])
+                    .collect(),
+            )
+        })
+        .unwrap_or_default();
+    Plot::new("mdi_traffic_plot")
+        .height(145.0)
+        .include_y(0.0)
+        .legend(Legend::default())
+        .allow_drag(false)
+        .allow_zoom(false)
+        .show(ui, |plot_ui| {
+            plot_ui.line(
+                Line::new(PlotPoints::from(rx_pts))
+                    .name("RX (Mbps)")
+                    .color(theme::RX_CYAN)
+                    .width(2.0_f32),
+            );
+            plot_ui.line(
+                Line::new(PlotPoints::from(tx_pts))
+                    .name("TX (Mbps)")
+                    .color(theme::ORANGE)
+                    .width(2.0_f32),
+            );
+        });
+}
+
+fn render_interfaces(
+    ui: &mut Ui,
+    data: &RouterData,
+    scratch: &mut UiScratch<'_>,
+    out: &mut Vec<WinAction>,
+) {
+    let fkey = WinKind::Interfaces.id_str();
+    let filter_entry = scratch.table_filters.entry(fkey).or_default();
+    compact_toolbar(ui, &WinKind::Interfaces, None, Some(filter_entry), out);
+    let q = filter_entry.to_ascii_lowercase();
+
+    let ifaces = data
+        .overview
+        .as_ref()
+        .and_then(|v| v.get("interfaces"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    TableBuilder::new(ui)
+        .striped(true)
+        .resizable(true)
+        .column(Column::auto().at_least(95.0))
+        .column(Column::auto().at_least(65.0))
+        .column(Column::auto().at_least(50.0))
+        .column(Column::auto().at_least(115.0))
+        .column(Column::auto().at_least(65.0))
+        .column(Column::auto().at_least(80.0))
+        .column(Column::auto().at_least(80.0))
+        .column(Column::remainder().at_least(70.0))
+        .header(22.0, |mut h| {
+            for t in ["Name", "Type", "MTU", "MAC", "State", "RX", "TX", "SFP"] {
+                h.col(|ui| {
+                    ui.strong(t);
+                });
+            }
+        })
+        .body(|mut b| {
+            for i in ifaces {
+                let name = json_str(&i, "name");
+                if !q.is_empty() && !name.to_ascii_lowercase().contains(&q) {
+                    continue;
+                }
+                let (rx_bps, tx_bps) = scratch.telemetry.latest_iface_bps(&name);
+                let running = i.get("running").and_then(Value::as_bool).unwrap_or(false);
+                let disabled = i.get("disabled").and_then(Value::as_bool).unwrap_or(false);
+                let rx_b = i.get("rx_bytes").and_then(Value::as_u64).unwrap_or(0);
+                let tx_b = i.get("tx_bytes").and_then(Value::as_u64).unwrap_or(0);
+                b.row(22.0, |mut row| {
+                    row.col(|ui| {
+                        ui.label(&name).on_hover_text(format!(
+                            "Total RX: {} / TX: {}",
+                            format_bytes(rx_b),
+                            format_bytes(tx_b)
+                        ));
+                    });
+                    row.col(|ui| {
+                        ui.label(json_str(&i, "type"));
+                    });
+                    row.col(|ui| {
+                        ui.monospace(json_str(&i, "mtu"));
+                    });
+                    row.col(|ui| {
+                        ui.monospace(json_str(&i, "mac"));
+                    });
+                    row.col(|ui| {
+                        if disabled {
+                            ui.colored_label(theme::MUTED, "X");
+                        } else if running {
+                            ui.colored_label(theme::OK_GREEN, "R");
+                        } else {
+                            ui.colored_label(theme::WARN_AMBER, "down");
+                        }
+                    });
+                    row.col(|ui| {
+                        ui.label(
+                            RichText::new(format_bps(rx_bps))
+                                .color(theme::RX_CYAN)
+                                .monospace()
+                                .size(11.5),
+                        );
+                    });
+                    row.col(|ui| {
+                        ui.label(
+                            RichText::new(format_bps(tx_bps))
+                                .color(theme::ORANGE)
+                                .monospace()
+                                .size(11.5),
+                        );
+                    });
+                    row.col(|ui| {
+                        if ui.small_button("DDM").clicked() {
+                            out.push(WinAction::OpenSfp(name.clone()));
+                        }
+                    });
+                });
+            }
+        });
+}
+
+fn render_sfp(ui: &mut Ui, iface: &str, data: &RouterData, out: &mut Vec<WinAction>) {
+    ui.horizontal(|ui| {
+        if ui.button("↻ Refresh DDM").clicked() {
+            out.push(WinAction::OpenSfp(iface.to_string()));
+        }
+    });
+    ui.separator();
+
+    let Some((kv, raw)) = data.sfp_map.get(iface) else {
+        ui.colored_label(theme::MUTED, "Memuat data SFP DDM...");
+        return;
+    };
+
+    if kv.contains_key("sfp-temperature")
+        || kv.contains_key("sfp-rx-power")
+        || kv.contains_key("sfp-tx-power")
+    {
+        let temp = kv.get("sfp-temperature").map(String::as_str).unwrap_or("-");
+        let volt = kv
+            .get("sfp-supply-voltage")
+            .map(String::as_str)
+            .unwrap_or("-");
+        let bias = kv
+            .get("sfp-tx-bias-current")
+            .map(String::as_str)
+            .unwrap_or("-");
+        let txp = kv.get("sfp-tx-power").map(String::as_str).unwrap_or("-");
+        let rxp = kv.get("sfp-rx-power").map(String::as_str).unwrap_or("-");
+
+        let temp_col = match parse_numeric_prefix(temp) {
+            Some(t) if t >= 70.0 => theme::ERR_RED,
+            Some(t) if t >= 55.0 => theme::WARN_AMBER,
+            Some(_) => theme::OK_GREEN,
+            None => theme::CREAM,
+        };
+        let rx_col = match parse_numeric_prefix(rxp) {
+            Some(p) if p <= -20.0 => theme::ERR_RED,
+            Some(p) if p <= -14.0 => theme::WARN_AMBER,
+            Some(_) => theme::OK_GREEN,
+            None => theme::CREAM,
+        };
+        ui.columns(5, |cols| {
+            metric_card(&mut cols[0], "Temp", temp, temp_col);
+            metric_card(&mut cols[1], "Volt", volt, theme::CREAM);
+            metric_card(&mut cols[2], "Bias", bias, theme::CREAM);
+            metric_card(&mut cols[3], "TX", txp, theme::ORANGE);
+            metric_card(&mut cols[4], "RX", rxp, rx_col);
+        });
+        ui.add_space(6.0);
+    }
+
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        if kv.is_empty() {
+            ui.monospace(raw);
+        } else {
+            egui::Grid::new(format!("sfp_kv_{iface}"))
+                .num_columns(2)
+                .striped(true)
+                .spacing([14.0, 3.0])
+                .show(ui, |ui| {
+                    for (k, v) in kv {
+                        ui.label(RichText::new(k).color(theme::MUTED).monospace());
+                        ui.monospace(v);
+                        ui.end_row();
+                    }
+                });
+        }
+    });
+}
+
+fn render_ip_addresses(
+    ui: &mut Ui,
+    data: &RouterData,
+    scratch: &mut UiScratch<'_>,
+    out: &mut Vec<WinAction>,
+) {
+    render_simple_table(
+        ui,
+        &WinKind::IpAddresses,
+        &data.ip_addresses,
+        &[".id", "address", "interface", "comment"],
+        &["ID", "Address", "Interface", "Comment"],
+        Some(CrudModal::AddIpAddress {
+            address: String::new(),
+            interface: "ether1".into(),
+            comment: String::new(),
+        }),
+        Some("/rest/ip/address"),
+        scratch,
+        out,
+    );
+}
+
+fn render_routes(
+    ui: &mut Ui,
+    data: &RouterData,
+    scratch: &mut UiScratch<'_>,
+    out: &mut Vec<WinAction>,
+) {
+    render_simple_table(
+        ui,
+        &WinKind::IpRoutes,
+        &data.routes,
+        &[".id", "dst-address", "gateway", "distance", "comment"],
+        &["ID", "Dst. Address", "Gateway", "Dist", "Comment"],
+        Some(CrudModal::AddRoute {
+            dst: "0.0.0.0/0".into(),
+            gateway: String::new(),
+            distance: "1".into(),
+            comment: String::new(),
+        }),
+        Some("/rest/ip/route"),
+        scratch,
+        out,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_simple_table(
+    ui: &mut Ui,
+    kind: &WinKind,
+    rows: &[Value],
+    keys: &[&str],
+    headers: &[&str],
+    add_modal: Option<CrudModal>,
+    delete_base: Option<&str>,
+    scratch: &mut UiScratch<'_>,
+    out: &mut Vec<WinAction>,
+) {
+    let fkey = kind.id_str();
+    let filter_entry = scratch.table_filters.entry(fkey).or_default();
+    compact_toolbar(ui, kind, add_modal, Some(filter_entry), out);
+    let q = filter_entry.to_ascii_lowercase();
+
+    let has_del = delete_base.is_some();
+    let mut tb = TableBuilder::new(ui).striped(true).resizable(true);
+    for (idx, _) in headers.iter().enumerate() {
+        if idx + 1 == headers.len() && !has_del {
+            tb = tb.column(Column::remainder().at_least(80.0));
+        } else {
+            tb = tb.column(Column::auto().at_least(62.0));
+        }
+    }
+    if has_del {
+        tb = tb.column(Column::remainder().at_least(50.0));
+    }
+
+    tb.header(22.0, |mut h| {
+        for title in headers {
+            h.col(|ui| {
+                ui.strong(*title);
+            });
+        }
+        if has_del {
+            h.col(|ui| {
+                ui.strong("");
+            });
+        }
+    })
+    .body(|mut b| {
+        for r in rows {
+            if !q.is_empty()
+                && !keys
+                    .iter()
+                    .any(|k| json_str(r, k).to_ascii_lowercase().contains(&q))
+            {
+                continue;
+            }
+            let id = json_str(r, ".id");
+            b.row(22.0, |mut row| {
+                for (i, k) in keys.iter().enumerate() {
+                    row.col(|ui| {
+                        let val = json_str(r, k);
+                        if i == 0 || *k == "address" || *k == "mac-address" || *k == "dst-address" {
+                            ui.monospace(val);
+                        } else {
+                            ui.label(val);
+                        }
+                    });
+                }
+                if let Some(base) = delete_base {
+                    row.col(|ui| {
+                        if !id.is_empty() && ui.small_button("−").on_hover_text("Remove").clicked()
+                        {
+                            out.push(WinAction::DeleteItem {
+                                endpoint: format!("{base}/{id}"),
+                                ok_msg: format!("Entry {id} removed."),
+                                refresh: kind.clone(),
+                            });
+                        }
+                    });
+                }
+            });
+        }
+    });
+}
+
+fn render_log(
+    ui: &mut Ui,
+    data: &RouterData,
+    scratch: &mut UiScratch<'_>,
+    out: &mut Vec<WinAction>,
+) {
+    let fkey = WinKind::Log.id_str();
+    let filter_entry = scratch.table_filters.entry(fkey).or_default();
+    compact_toolbar(ui, &WinKind::Log, None, Some(filter_entry), out);
+    let q = filter_entry.to_ascii_lowercase();
+
+    TableBuilder::new(ui)
+        .striped(true)
+        .resizable(true)
+        .column(Column::auto().at_least(85.0))
+        .column(Column::auto().at_least(110.0))
+        .column(Column::remainder())
+        .header(22.0, |mut h| {
+            for t in ["Time", "Topics", "Message"] {
+                h.col(|ui| {
+                    ui.strong(t);
+                });
+            }
+        })
+        .body(|mut b| {
+            for l in &data.logs {
+                let t = json_str(l, "topics");
+                let m = json_str(l, "message");
+                if !q.is_empty()
+                    && !t.to_ascii_lowercase().contains(&q)
+                    && !m.to_ascii_lowercase().contains(&q)
+                {
+                    continue;
+                }
+                b.row(20.0, |mut row| {
+                    row.col(|ui| {
+                        ui.monospace(json_str(l, "time"));
+                    });
+                    row.col(|ui| {
+                        ui.monospace(t);
+                    });
+                    row.col(|ui| {
+                        ui.label(m);
+                    });
+                });
+            }
+        });
+}
+
+fn render_terminal(ui: &mut Ui, scratch: &mut UiScratch<'_>, out: &mut Vec<WinAction>) {
+    egui::ScrollArea::vertical()
+        .max_height((ui.available_height() - 36.0).max(120.0))
+        .stick_to_bottom(true)
+        .show(ui, |ui| {
+            if scratch.term_history.is_empty() {
+                ui.colored_label(
+                    theme::MUTED,
+                    "Contoh: /system resource print, /interface print, /system license print",
+                );
+            }
+            for (cmd, text, is_err) in scratch.term_history {
+                ui.label(
+                    RichText::new(format!("> {cmd}"))
+                        .color(theme::ORANGE)
+                        .monospace(),
+                );
+                ui.label(
+                    RichText::new(text)
+                        .color(if *is_err {
+                            theme::ERR_RED
+                        } else {
+                            theme::CREAM
+                        })
+                        .monospace(),
+                );
+            }
+        });
+    ui.separator();
+    ui.horizontal(|ui| {
+        let resp = ui.add(
+            egui::TextEdit::singleline(scratch.term_input)
+                .hint_text("Perintah RouterOS...")
+                .font(egui::TextStyle::Monospace)
+                .desired_width((ui.available_width() - 56.0).max(120.0)),
+        );
+        let run = ui.button("Run").clicked();
+        if (run || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+            && !scratch.term_input.trim().is_empty()
+        {
+            out.push(WinAction::RunTerminal(
+                scratch.term_input.trim().to_string(),
+            ));
+            scratch.term_input.clear();
+            resp.request_focus();
+        }
+    });
+}
+
+fn render_ping(ui: &mut Ui, scratch: &mut UiScratch<'_>, out: &mut Vec<WinAction>) {
+    ui.horizontal(|ui| {
+        ui.label("Ping To:");
+        ui.add(
+            egui::TextEdit::singleline(scratch.ping_target)
+                .hint_text("1.1.1.1")
+                .desired_width(180.0),
+        );
+        if ui
+            .add_enabled(!scratch.busy, egui::Button::new("Start (4x)"))
+            .clicked()
+            && !scratch.ping_target.trim().is_empty()
+        {
+            out.push(WinAction::RunPing(scratch.ping_target.trim().to_string()));
+        }
+    });
+    ui.separator();
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        if scratch.ping_output.is_empty() {
+            ui.colored_label(theme::MUTED, "Masukkan IP/host lalu klik Start (4x).");
+        } else {
+            ui.monospace(scratch.ping_output);
+        }
+    });
+}
+
+fn render_license(ui: &mut Ui, data: &RouterData, out: &mut Vec<WinAction>) {
+    compact_toolbar(ui, &WinKind::SystemLicense, None, None, out);
+    let Some(lic) = &data.license else {
+        ui.colored_label(theme::MUTED, "Memuat informasi lisensi...");
+        return;
+    };
+    egui::Grid::new("mdi_lic_grid")
+        .num_columns(2)
+        .striped(true)
+        .spacing([14.0, 5.0])
+        .show(ui, |ui| {
+            for (label, key) in [
+                ("Product", "product"),
+                ("Version", "version"),
+                ("Software ID", "software-id"),
+                ("License", "license"),
+                ("Copyright", "copyright"),
+                ("Upstream Ref", "upstream-reference"),
+                ("License File", "license-file"),
+                ("Notices", "third-party-notices"),
+                ("Notice", "notice"),
+            ] {
+                ui.label(RichText::new(label).color(theme::ORANGE).strong());
+                ui.monospace(json_str(lic, key));
+                ui.end_row();
+            }
+        });
+}
+
+fn render_security(
+    ui: &mut Ui,
+    data: &RouterData,
+    scratch: &mut UiScratch<'_>,
+    out: &mut Vec<WinAction>,
+) {
+    ui.horizontal(|ui| {
+        if ui.button("↻ Refresh").clicked() {
+            out.push(WinAction::Refresh(WinKind::Security));
+        }
+        if ui
+            .add_enabled(
+                !scratch.busy,
+                egui::Button::new(RichText::new("Run Live Scan").color(theme::BG).strong())
+                    .fill(theme::ORANGE),
+            )
+            .clicked()
+        {
+            out.push(WinAction::RunCveScan);
+        }
+    });
+    ui.separator();
+
+    let Some(sec) = &data.security else {
+        ui.colored_label(theme::MUTED, "Belum ada data audit. Klik 'Run Live Scan'.");
+        return;
+    };
+
+    let sbom_total = sec
+        .pointer("/sbom_summary/total")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let kev_count = sec
+        .pointer("/summary/kev_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let crit_count = sec
+        .pointer("/summary/critical_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let high_count = sec
+        .pointer("/summary/high_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let total_findings = sec
+        .pointer("/summary/total_findings")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let other_count = total_findings.saturating_sub(crit_count + high_count);
+
+    ui.columns(4, |cols| {
+        metric_card(&mut cols[0], "SBOM", &format!("{sbom_total}"), theme::CREAM);
+        metric_card(
+            &mut cols[1],
+            "CISA KEV",
+            &format!("{kev_count}"),
+            if kev_count > 0 {
+                theme::ERR_RED
+            } else {
+                theme::OK_GREEN
+            },
+        );
+        metric_card(
+            &mut cols[2],
+            "Critical",
+            &format!("{crit_count}"),
+            if crit_count > 0 {
+                theme::ERR_RED
+            } else {
+                theme::OK_GREEN
+            },
+        );
+        metric_card(
+            &mut cols[3],
+            "High",
+            &format!("{high_count}"),
+            if high_count > 0 {
+                theme::WARN_AMBER
+            } else {
+                theme::OK_GREEN
+            },
+        );
+    });
+    ui.add_space(6.0);
+    let bars = vec![
+        Bar::new(0.0, kev_count as f64)
+            .name("KEV")
+            .fill(theme::ERR_RED),
+        Bar::new(1.0, crit_count as f64)
+            .name("Critical")
+            .fill(Color32::from_rgb(0xDC, 0x26, 0x26)),
+        Bar::new(2.0, high_count as f64)
+            .name("High")
+            .fill(theme::ORANGE),
+        Bar::new(3.0, other_count as f64)
+            .name("Other")
+            .fill(theme::RX_CYAN),
+    ];
+    Plot::new("mdi_cve_bars")
+        .height(105.0)
+        .allow_drag(false)
+        .allow_zoom(false)
+        .legend(Legend::default())
+        .show(ui, |plot_ui| {
+            plot_ui.bar_chart(BarChart::new(bars).width(0.55));
+        });
+
+    let fkey = WinKind::Security.id_str();
+    let search = scratch.table_filters.entry(fkey).or_default();
+    ui.horizontal(|ui| {
+        ui.selectable_value(scratch.cve_filter, CveFilter::All, "All");
+        ui.selectable_value(scratch.cve_filter, CveFilter::KevOnly, "KEV");
+        ui.selectable_value(scratch.cve_filter, CveFilter::Critical, "CRIT");
+        ui.selectable_value(scratch.cve_filter, CveFilter::High, "HIGH");
+        ui.selectable_value(scratch.cve_filter, CveFilter::Other, "Other");
+        egui::ComboBox::from_id_salt("mdi_cve_layer")
+            .selected_text(scratch.cve_layer.as_str())
+            .show_ui(ui, |ui| {
+                for l in ["all", "kernel", "system", "rust"] {
+                    ui.selectable_value(scratch.cve_layer, l.to_string(), l);
+                }
+            });
+        ui.add(
+            egui::TextEdit::singleline(search)
+                .hint_text("Search CVE...")
+                .desired_width(140.0),
+        );
+    });
+    let q = search.to_ascii_lowercase();
+    let findings: Vec<Value> = sec
+        .get("findings")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter(|f| {
+                    let is_kev = f.get("is_kev").and_then(Value::as_bool).unwrap_or(false);
+                    let sev = json_str(f, "severity").to_ascii_uppercase();
+                    let layer = json_str(f, "layer").to_ascii_lowercase();
+                    let ok_sev = match *scratch.cve_filter {
+                        CveFilter::All => true,
+                        CveFilter::KevOnly => is_kev,
+                        CveFilter::Critical => sev == "CRITICAL",
+                        CveFilter::High => sev == "HIGH",
+                        CveFilter::Other => sev != "CRITICAL" && sev != "HIGH",
+                    };
+                    let ok_layer = scratch.cve_layer == "all" || layer == *scratch.cve_layer;
+                    let ok_q = q.is_empty()
+                        || json_str(f, "cve").to_ascii_lowercase().contains(&q)
+                        || json_str(f, "component").to_ascii_lowercase().contains(&q)
+                        || json_str(f, "summary").to_ascii_lowercase().contains(&q);
+                    ok_sev && ok_layer && ok_q
+                })
+                .take(200)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+
+    TableBuilder::new(ui)
+        .striped(true)
+        .resizable(true)
+        .column(Column::auto().at_least(42.0))
+        .column(Column::auto().at_least(65.0))
+        .column(Column::auto().at_least(120.0))
+        .column(Column::auto().at_least(105.0))
+        .column(Column::auto().at_least(60.0))
+        .column(Column::remainder())
+        .header(22.0, |mut h| {
+            for t in ["KEV", "Sev", "CVE", "Component", "Layer", "Summary"] {
+                h.col(|ui| {
+                    ui.strong(t);
+                });
+            }
+        })
+        .body(|mut b| {
+            for f in findings {
+                let is_kev = f.get("is_kev").and_then(Value::as_bool).unwrap_or(false);
+                let sev = json_str(&f, "severity");
+                let id = {
+                    let c = json_str(&f, "cve");
+                    if c.is_empty() { json_str(&f, "id") } else { c }
+                };
+                let url = json_str(&f, "url");
+                b.row(21.0, |mut row| {
+                    row.col(|ui| {
+                        ui.colored_label(
+                            if is_kev { theme::ERR_RED } else { theme::MUTED },
+                            if is_kev { "KEV" } else { "no" },
+                        );
+                    });
+                    row.col(|ui| {
+                        ui.label(&sev);
+                    });
+                    row.col(|ui| {
+                        if url.starts_with("https://") || url.starts_with("http://") {
+                            ui.hyperlink_to(RichText::new(&id).monospace(), &url);
+                        } else {
+                            ui.monospace(&id);
+                        }
+                    });
+                    row.col(|ui| {
+                        ui.label(json_str(&f, "component"));
+                    });
+                    row.col(|ui| {
+                        ui.label(json_str(&f, "layer"));
+                    });
+                    row.col(|ui| {
+                        ui.label(json_str(&f, "summary"));
+                    });
+                });
+            }
+        });
+}
+
+pub fn render_crud_modal(ctx: &egui::Context, modal: &mut CrudModal, out: &mut Vec<WinAction>) {
+    egui::Window::new(modal.title())
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.set_min_width(340.0);
+            egui::Grid::new("crud_modal_grid")
+                .num_columns(2)
+                .spacing([12.0, 7.0])
+                .show(ui, |ui| match modal {
+                    CrudModal::AddIpAddress {
+                        address,
+                        interface,
+                        comment,
+                    } => {
+                        ui.label("Address:");
+                        ui.add(egui::TextEdit::singleline(address).hint_text("10.0.0.1/24"));
+                        ui.end_row();
+                        ui.label("Interface:");
+                        ui.text_edit_singleline(interface);
+                        ui.end_row();
+                        ui.label("Comment:");
+                        ui.text_edit_singleline(comment);
+                        ui.end_row();
+                    }
+                    CrudModal::AddRoute {
+                        dst,
+                        gateway,
+                        distance,
+                        comment,
+                    } => {
+                        ui.label("Dst. Address:");
+                        ui.text_edit_singleline(dst);
+                        ui.end_row();
+                        ui.label("Gateway:");
+                        ui.text_edit_singleline(gateway);
+                        ui.end_row();
+                        ui.label("Distance:");
+                        ui.text_edit_singleline(distance);
+                        ui.end_row();
+                        ui.label("Comment:");
+                        ui.text_edit_singleline(comment);
+                        ui.end_row();
+                    }
+                    CrudModal::AddFirewallRule {
+                        chain,
+                        action,
+                        protocol,
+                        dst_port,
+                        comment,
+                    } => {
+                        ui.label("Chain:");
+                        ui.text_edit_singleline(chain);
+                        ui.end_row();
+                        ui.label("Action:");
+                        ui.text_edit_singleline(action);
+                        ui.end_row();
+                        ui.label("Protocol:");
+                        ui.text_edit_singleline(protocol);
+                        ui.end_row();
+                        ui.label("Dst. Port:");
+                        ui.text_edit_singleline(dst_port);
+                        ui.end_row();
+                        ui.label("Comment:");
+                        ui.text_edit_singleline(comment);
+                        ui.end_row();
+                    }
+                    CrudModal::AddUser {
+                        name,
+                        group,
+                        password,
+                    } => {
+                        ui.label("Name:");
+                        ui.text_edit_singleline(name);
+                        ui.end_row();
+                        ui.label("Group:");
+                        ui.text_edit_singleline(group);
+                        ui.end_row();
+                        ui.label("Password:");
+                        ui.add(egui::TextEdit::singleline(password).password(true));
+                        ui.end_row();
+                    }
+                });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .button(RichText::new("Apply / OK").color(theme::BG).strong())
+                    .clicked()
+                {
+                    out.push(WinAction::SubmitModal(modal.clone()));
+                }
+                if ui.button("Cancel").clicked() {
+                    out.push(WinAction::CloseModal);
+                }
+            });
+        });
+}
+
+pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'static str) {
+    match modal {
+        CrudModal::AddIpAddress {
+            address,
+            interface,
+            comment,
+        } => (
+            "/rest/ip/address",
+            json!({
+                "address": address.trim(),
+                "interface": interface.trim(),
+                "comment": comment.trim(),
+            }),
+            WinKind::IpAddresses,
+            "IP address added.",
+        ),
+        CrudModal::AddRoute {
+            dst,
+            gateway,
+            distance,
+            comment,
+        } => (
+            "/rest/ip/route",
+            json!({
+                "dst-address": dst.trim(),
+                "gateway": gateway.trim(),
+                "distance": distance.trim(),
+                "comment": comment.trim(),
+            }),
+            WinKind::IpRoutes,
+            "Route added.",
+        ),
+        CrudModal::AddFirewallRule {
+            chain,
+            action,
+            protocol,
+            dst_port,
+            comment,
+        } => (
+            "/rest/ip/firewall/filter",
+            json!({
+                "chain": chain.trim(),
+                "action": action.trim(),
+                "protocol": protocol.trim(),
+                "dst-port": dst_port.trim(),
+                "comment": comment.trim(),
+            }),
+            WinKind::FirewallFilter,
+            "Firewall rule added.",
+        ),
+        CrudModal::AddUser {
+            name,
+            group,
+            password,
+        } => (
+            "/rest/user",
+            json!({
+                "name": name.trim(),
+                "group": group.trim(),
+                "password": password,
+            }),
+            WinKind::SystemUsers,
+            "User created.",
+        ),
+    }
+}

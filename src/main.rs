@@ -6,13 +6,14 @@ mod mndp;
 mod store;
 mod telemetry;
 mod theme;
+mod windows;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("OpenROS Desk — Pure Rust Management Client")
-            .with_inner_size([1280.0, 780.0])
-            .with_min_inner_size([920.0, 580.0]),
+            .with_title("OpenROS Desk — Multi-Window Management Client")
+            .with_inner_size([1360.0, 820.0])
+            .with_min_inner_size([960.0, 620.0]),
         ..Default::default()
     };
 
