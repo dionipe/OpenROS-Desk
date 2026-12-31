@@ -90,25 +90,25 @@ pub enum CveFilter {
 
 #[derive(Debug, Clone)]
 pub enum CrudModal {
-    AddIpAddress {
+    IpAddress {
         address: String,
         interface: String,
         comment: String,
     },
-    AddRoute {
+    Route {
         dst: String,
         gateway: String,
         distance: String,
         comment: String,
     },
-    AddFirewallRule {
+    FirewallRule {
         chain: String,
         action: String,
         protocol: String,
         dst_port: String,
         comment: String,
     },
-    AddUser {
+    User {
         name: String,
         group: String,
         password: String,
@@ -118,10 +118,10 @@ pub enum CrudModal {
 impl CrudModal {
     pub fn title(&self) -> &'static str {
         match self {
-            Self::AddIpAddress { .. } => "New Address",
-            Self::AddRoute { .. } => "New Route",
-            Self::AddFirewallRule { .. } => "New Firewall Filter Rule",
-            Self::AddUser { .. } => "New User",
+            Self::IpAddress { .. } => "New Address",
+            Self::Route { .. } => "New Route",
+            Self::FirewallRule { .. } => "New Firewall Filter Rule",
+            Self::User { .. } => "New User",
         }
     }
 }
@@ -282,7 +282,7 @@ pub fn render_window_body(
             &data.firewall_rules,
             &[".id", "chain", "action", "protocol", "dst-port", "comment"],
             &["ID", "Chain", "Action", "Proto", "Dst Port", "Comment"],
-            Some(CrudModal::AddFirewallRule {
+            Some(CrudModal::FirewallRule {
                 chain: "input".into(),
                 action: "accept".into(),
                 protocol: "tcp".into(),
@@ -299,7 +299,7 @@ pub fn render_window_body(
             &data.users,
             &[".id", "name", "group", "disabled"],
             &["ID", "Name", "Group", "Disabled"],
-            Some(CrudModal::AddUser {
+            Some(CrudModal::User {
                 name: String::new(),
                 group: "read".into(),
                 password: String::new(),
@@ -677,7 +677,7 @@ fn render_ip_addresses(
         &data.ip_addresses,
         &[".id", "address", "interface", "comment"],
         &["ID", "Address", "Interface", "Comment"],
-        Some(CrudModal::AddIpAddress {
+        Some(CrudModal::IpAddress {
             address: String::new(),
             interface: "ether1".into(),
             comment: String::new(),
@@ -700,7 +700,7 @@ fn render_routes(
         &data.routes,
         &[".id", "dst-address", "gateway", "distance", "comment"],
         &["ID", "Dst. Address", "Gateway", "Dist", "Comment"],
-        Some(CrudModal::AddRoute {
+        Some(CrudModal::Route {
             dst: "0.0.0.0/0".into(),
             gateway: String::new(),
             distance: "1".into(),
@@ -1170,7 +1170,7 @@ pub fn render_crud_modal(ctx: &egui::Context, modal: &mut CrudModal, out: &mut V
                 .num_columns(2)
                 .spacing([12.0, 7.0])
                 .show(ui, |ui| match modal {
-                    CrudModal::AddIpAddress {
+                    CrudModal::IpAddress {
                         address,
                         interface,
                         comment,
@@ -1185,7 +1185,7 @@ pub fn render_crud_modal(ctx: &egui::Context, modal: &mut CrudModal, out: &mut V
                         ui.text_edit_singleline(comment);
                         ui.end_row();
                     }
-                    CrudModal::AddRoute {
+                    CrudModal::Route {
                         dst,
                         gateway,
                         distance,
@@ -1204,7 +1204,7 @@ pub fn render_crud_modal(ctx: &egui::Context, modal: &mut CrudModal, out: &mut V
                         ui.text_edit_singleline(comment);
                         ui.end_row();
                     }
-                    CrudModal::AddFirewallRule {
+                    CrudModal::FirewallRule {
                         chain,
                         action,
                         protocol,
@@ -1227,7 +1227,7 @@ pub fn render_crud_modal(ctx: &egui::Context, modal: &mut CrudModal, out: &mut V
                         ui.text_edit_singleline(comment);
                         ui.end_row();
                     }
-                    CrudModal::AddUser {
+                    CrudModal::User {
                         name,
                         group,
                         password,
@@ -1260,7 +1260,7 @@ pub fn render_crud_modal(ctx: &egui::Context, modal: &mut CrudModal, out: &mut V
 
 pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'static str) {
     match modal {
-        CrudModal::AddIpAddress {
+        CrudModal::IpAddress {
             address,
             interface,
             comment,
@@ -1274,7 +1274,7 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::IpAddresses,
             "IP address added.",
         ),
-        CrudModal::AddRoute {
+        CrudModal::Route {
             dst,
             gateway,
             distance,
@@ -1290,7 +1290,7 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::IpRoutes,
             "Route added.",
         ),
-        CrudModal::AddFirewallRule {
+        CrudModal::FirewallRule {
             chain,
             action,
             protocol,
@@ -1308,7 +1308,7 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::FirewallFilter,
             "Firewall rule added.",
         ),
-        CrudModal::AddUser {
+        CrudModal::User {
             name,
             group,
             password,
