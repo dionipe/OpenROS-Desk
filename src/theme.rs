@@ -28,6 +28,65 @@ pub const OK_GREEN: Color32 = Color32::from_rgb(0x22, 0xC5, 0x5E);
 pub const WARN_AMBER: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
 /// Error / critical red.
 pub const ERR_RED: Color32 = Color32::from_rgb(0xEF, 0x44, 0x44);
+/// RX traffic line blue/cyan.
+pub const RX_CYAN: Color32 = Color32::from_rgb(0x38, 0xBD, 0xF8);
+
+/// Paint the hexagonal OpenROS-Rust brand icon directly in egui.
+pub fn draw_brand_logo(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let p = ui.painter();
+    let s = size / 64.0;
+    let pt = |x: f32, y: f32| egui::pos2(rect.min.x + x * s, rect.min.y + y * s);
+
+    let hex = vec![
+        pt(32.0, 3.0),
+        pt(57.0, 17.5),
+        pt(57.0, 46.5),
+        pt(32.0, 61.0),
+        pt(7.0, 46.5),
+        pt(7.0, 17.5),
+    ];
+    p.add(egui::Shape::convex_polygon(hex, ORANGE, Stroke::NONE));
+
+    let top = vec![
+        pt(17.0, 22.0),
+        pt(37.5, 22.0),
+        pt(37.5, 15.0),
+        pt(49.5, 24.5),
+        pt(37.5, 34.0),
+        pt(37.5, 27.5),
+        pt(17.0, 27.5),
+    ];
+    let bot = vec![
+        pt(47.0, 42.0),
+        pt(26.5, 42.0),
+        pt(26.5, 49.0),
+        pt(14.5, 39.5),
+        pt(26.5, 30.0),
+        pt(26.5, 36.5),
+        pt(47.0, 36.5),
+    ];
+    p.add(egui::Shape::convex_polygon(
+        vec![top[0], top[1], top[5], top[6]],
+        BG,
+        Stroke::NONE,
+    ));
+    p.add(egui::Shape::convex_polygon(
+        vec![top[2], top[3], top[4]],
+        BG,
+        Stroke::NONE,
+    ));
+    p.add(egui::Shape::convex_polygon(
+        vec![bot[0], bot[1], bot[5], bot[6]],
+        BG,
+        Stroke::NONE,
+    ));
+    p.add(egui::Shape::convex_polygon(
+        vec![bot[2], bot[3], bot[4]],
+        BG,
+        Stroke::NONE,
+    ));
+}
 
 pub fn apply_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();

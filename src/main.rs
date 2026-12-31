@@ -4,6 +4,7 @@ mod app;
 mod client;
 mod mndp;
 mod store;
+mod telemetry;
 mod theme;
 
 fn main() -> eframe::Result<()> {

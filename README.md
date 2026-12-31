@@ -4,22 +4,22 @@
 
 > Proyek pendamping resmi untuk **[dionipe/OpenROS-Rust](https://github.com/dionipe/OpenROS-Rust)** · Dokumentasi: **[dionipe.github.io/OpenROS-Rust](https://dionipe.github.io/OpenROS-Rust)**
 
-## Fitur MVP (`v0.1.0`)
-- **Zero WebView / Pure Rust (`unsafe_code = "forbid"`)**: menggunakan `eframe`/`egui` (`glow`) dengan palet brand OpenROS-Rust (`#15100E`, `#1F1917`, `#F27A35`, `#F6EDE6`).
+## Fitur (`v0.2.0`)
+- **Zero WebView / Pure Rust (`unsafe_code = "forbid"`)**: menggunakan `eframe`/`egui` (`glow`) dengan ikon heksagonal OpenROS-Rust dan palet brand (`#15100E`, `#1F1917`, `#F27A35`, `#F6EDE6`).
 - **Saved Routers (Tanpa Plaintext Password)**: menyimpan daftar router, grup, host, port, skema, dan username di direktori konfigurasi OS (`~/.config/openros-desk/`, `%APPDATA%\openros-desk\`, dll.) — **tidak pernah menyimpan password plaintext di disk**.
 - **LAN Neighbor Discovery (MNDP UDP 5678)**: listener UDP native untuk menemukan router OpenROS-Rust / MikroTik di jaringan lokal lengkap dengan MAC, IP, Identity, Version, Board, Software ID, dan Uptime.
 - **HTTPS/REST Client + TLS Fingerprint Pinning (TOFU)**:
   - Menggunakan `rustls` murni dengan verifikasi fingerprint **SHA-256** sertifikat server.
   - Menampilkan konfirmasi saat koneksi pertama (*Trust On First Use*) dan peringatan keras bila fingerprint berubah.
 - **Workspace Manajemen Router**:
-  - **Dashboard / Resources**: Identity, versi, kernel, arsitektur, uptime, CPU, RAM/MemAvailable, Safe Mode, dan ringkasan interface.
-  - **License (MIT)**: menampilkan `software-id` (`OROS-XXXX-XXXX`), lisensi MIT, dan atribusi upstream dari `/rest/system/license`.
-  - **Interfaces**: daftar interface live lengkap dengan MTU, MAC, status `running`/`disabled`, serta counter TX/RX.
+  - **Dashboard & Grafik Real-Time (`egui_plot`)**: auto-poll 2 detik, kartu KPI (`Uptime`, `CPU/Arch`, `Memory Used`, `Interfaces`), grafik **RAM (%)** real-time, dan grafik trafik **RX/TX Mbps** per interface.
+  - **Interfaces & SFP/SFP+/SFP28 DDM**: laju `RX/TX bps` live, total byte terformat, dan panel **Monitor SFP** (`/interface ethernet monitor`) dengan 5 kartu optik/elektrik berwarna (Temperature, Voltage, TX Bias, TX Power, RX Power) + detail EEPROM.
   - **IP Addresses**: lihat, tambah, dan hapus IP address (`/rest/ip/address`).
   - **Firewall Filter**: lihat ruleset filter (`/rest/ip/firewall/filter`).
-  - **Log**: live viewer dengan filter teks/topik (`/rest/log`).
+  - **Log Viewer**: live viewer dengan filter teks/topik (`/rest/log`).
   - **Terminal**: eksekusi perintah CLI router langsung lewat `POST /rest/exec`.
-  - **Security (SBOM/CVE/KEV)**: ringkasan audit dependensi langsung dari `/rest/system/security/cve-kev`.
+  - **Security (SBOM/CVE/KEV Visual)**: 4 KPI card, grafik batang distribusi severity (`egui_plot::BarChart`), filter `KEV Only` / `Severity` / `Layer` / pencarian, tombol **Run Live Scan**, dan tabel temuan dengan link advisory aman (`http://`/`https://`).
+  - **License (MIT)**: menampilkan `software-id` (`OROS-XXXX-XXXX`), lisensi MIT, dan atribusi upstream dari `/rest/system/license`.
 
 ## Build & Jalankan
 
