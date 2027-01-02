@@ -1637,3 +1637,54 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
         ),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modal_to_request_maps_add_endpoints_and_bodies() {
+        let (path, body, refresh, _) = modal_to_request(&CrudModal::IpAddress {
+            address: " 10.0.0.1/24 ".into(),
+            interface: "ether1".into(),
+            comment: "lan".into(),
+        });
+        assert_eq!(path, "/rest/ip/address");
+        assert_eq!(body["address"], "10.0.0.1/24");
+        assert_eq!(body["interface"], "ether1");
+        assert!(matches!(refresh, WinKind::IpAddresses));
+
+        let (path, body, refresh, _) = modal_to_request(&CrudModal::Route {
+            dst: "0.0.0.0/0".into(),
+            gateway: "192.168.1.1".into(),
+            distance: "1".into(),
+            comment: String::new(),
+        });
+        assert_eq!(path, "/rest/ip/route");
+        assert_eq!(body["dst-address"], "0.0.0.0/0");
+        assert_eq!(body["gateway"], "192.168.1.1");
+        assert!(matches!(refresh, WinKind::IpRoutes));
+
+        let (path, body, refresh, _) = modal_to_request(&CrudModal::FirewallRule {
+            chain: "input".into(),
+            action: "accept".into(),
+            protocol: "tcp".into(),
+            dst_port: "8291".into(),
+            comment: String::new(),
+        });
+        assert_eq!(path, "/rest/ip/firewall/filter");
+        assert_eq!(body["chain"], "input");
+        assert_eq!(body["dst-port"], "8291");
+        assert!(matches!(refresh, WinKind::FirewallFilter));
+
+        let (path, body, refresh, _) = modal_to_request(&CrudModal::User {
+            name: "operator".into(),
+            group: "read".into(),
+            password: "secret".into(),
+        });
+        assert_eq!(path, "/rest/user");
+        assert_eq!(body["name"], "operator");
+        assert_eq!(body["group"], "read");
+        assert!(matches!(refresh, WinKind::SystemUsers));
+    }
+}
