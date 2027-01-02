@@ -1348,6 +1348,40 @@ impl OpenRosDeskApp {
                     );
                     leaf(
                         ui,
+                        "Queue Tree",
+                        WinKind::generic(
+                            "Queue Tree",
+                            "/rest/queue/tree",
+                            &[
+                                ".id",
+                                "name",
+                                "parent",
+                                "packet-mark",
+                                "max-limit",
+                                "priority",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Parent",
+                                "Packet Mark",
+                                "Max Limit",
+                                "Priority",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Queue Type",
+                        WinKind::generic(
+                            "Queue Types",
+                            "/rest/queue/type",
+                            &[".id", "name", "kind"],
+                            &["ID", "Name", "Kind"],
+                        ),
+                    );
+                    leaf(
+                        ui,
                         "Files",
                         WinKind::generic(
                             "File List",
