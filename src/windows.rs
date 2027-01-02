@@ -643,6 +643,15 @@ impl MenuGroup {
                 ),
                 ("Security CVE/KEV", WinKind::Security),
                 ("Users", WinKind::SystemUsers),
+                (
+                    "User Groups",
+                    WinKind::generic(
+                        "User Groups",
+                        "/rest/user/group",
+                        &[".id", "name", "policy", "comment"],
+                        &["ID", "Name", "Policy", "Comment"],
+                    ),
+                ),
             ],
             Self::Tools => vec![
                 ("Ping", WinKind::Ping),
