@@ -318,6 +318,29 @@ impl MenuGroup {
                     ),
                 ),
                 (
+                    "BFD",
+                    WinKind::generic(
+                        "BFD Configuration",
+                        "/rest/routing/bfd/configuration",
+                        &[
+                            ".id",
+                            "interfaces",
+                            "min-tx",
+                            "min-rx",
+                            "multiplier",
+                            "disabled",
+                        ],
+                        &[
+                            "ID",
+                            "Interfaces",
+                            "Min TX",
+                            "Min RX",
+                            "Multiplier",
+                            "Disabled",
+                        ],
+                    ),
+                ),
+                (
                     "Tables",
                     WinKind::generic(
                         "Routing Tables",
