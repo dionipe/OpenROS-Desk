@@ -1295,6 +1295,40 @@ impl OpenRosDeskApp {
                             &["ID", "Name", "Service", "Profile", "Disabled"],
                         ),
                     );
+                    leaf(
+                        ui,
+                        "PPP Profile",
+                        WinKind::generic(
+                            "PPP Profiles",
+                            "/rest/ppp/profile",
+                            &[
+                                ".id",
+                                "name",
+                                "local-address",
+                                "remote-address",
+                                "dns-server",
+                                "rate-limit",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Local Address",
+                                "Remote Address",
+                                "DNS Server",
+                                "Rate Limit",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "PPP Active",
+                        WinKind::generic(
+                            "PPP Active Sessions",
+                            "/rest/ppp/active",
+                            &["name", "service", "caller-id", "address", "uptime"],
+                            &["Name", "Service", "Caller ID", "Address", "Uptime"],
+                        ),
+                    );
                     ui.separator();
                     group(ui, MenuGroup::Ip);
                     group(ui, MenuGroup::Ipv6);
