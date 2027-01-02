@@ -31,6 +31,8 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
+        /// Print-only table: no Remove button.
+        read_only: bool,
     },
 }
 
@@ -46,7 +48,133 @@ impl WinKind {
             endpoint: endpoint.to_string(),
             keys: keys.to_vec(),
             headers: headers.to_vec(),
+            read_only: false,
         }
+    }
+
+    /// Generic table whose rows cannot be removed (singleton menus
+    /// such as the PPTP server settings), so no Remove button is shown.
+    pub fn generic_read_only(
+        title: &str,
+        endpoint: &str,
+        keys: &'static [&'static str],
+        headers: &'static [&'static str],
+    ) -> Self {
+        let mut kind = Self::generic(title, endpoint, keys, headers);
+        if let Self::Generic { read_only, .. } = &mut kind {
+            *read_only = true;
+        }
+        kind
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Generic {
+                read_only: true,
+                ..
+            }
+        )
+    }
+
+    /// PPTP server settings (`interface/pptp-server/server`): a
+    /// singleton the server only prints and sets, shown read-only.
+    pub fn pptp_server() -> Self {
+        Self::generic_read_only(
+            "PPTP Server",
+            "/rest/interface/pptp-server/server",
+            &[
+                "enabled",
+                "max-mtu",
+                "max-mru",
+                "mrru",
+                "keepalive-timeout",
+                "default-profile",
+                "authentication",
+            ],
+            &[
+                "Enabled",
+                "Max MTU",
+                "Max MRU",
+                "MRRU",
+                "Keepalive Timeout",
+                "Default Profile",
+                "Authentication",
+            ],
+        )
+    }
+
+    /// L2TP server settings (`interface/l2tp-server/server`): a
+    /// singleton shown read-only. The `ipsec-secret` field the server
+    /// stores is deliberately not displayed.
+    pub fn l2tp_server() -> Self {
+        Self::generic_read_only(
+            "L2TP Server",
+            "/rest/interface/l2tp-server/server",
+            &[
+                "enabled",
+                "protocol",
+                "max-mtu",
+                "max-mru",
+                "mrru",
+                "keepalive-timeout",
+                "default-profile",
+                "authentication",
+                "use-ipsec",
+                "one-session-per-host",
+            ],
+            &[
+                "Enabled",
+                "Protocol",
+                "Max MTU",
+                "Max MRU",
+                "MRRU",
+                "Keepalive Timeout",
+                "Default Profile",
+                "Authentication",
+                "Use IPsec",
+                "One Session Per Host",
+            ],
+        )
+    }
+
+    /// SSTP server settings (`interface/sstp-server/server`): a
+    /// singleton the server only prints and sets, shown read-only.
+    pub fn sstp_server() -> Self {
+        Self::generic_read_only(
+            "SSTP Server",
+            "/rest/interface/sstp-server/server",
+            &[
+                "enabled",
+                "port",
+                "max-mtu",
+                "max-mru",
+                "mrru",
+                "keepalive-timeout",
+                "default-profile",
+                "authentication",
+                "certificate",
+                "tls-version",
+                "verify-client-certificate",
+                "pfs",
+                "ciphers",
+            ],
+            &[
+                "Enabled",
+                "Port",
+                "Max MTU",
+                "Max MRU",
+                "MRRU",
+                "Keepalive Timeout",
+                "Default Profile",
+                "Authentication",
+                "Certificate",
+                "TLS Version",
+                "Verify Client Certificate",
+                "PFS",
+                "Ciphers",
+            ],
+        )
     }
 
     pub fn title(&self) -> String {
@@ -656,7 +784,7 @@ pub fn render_window_body(
                 keys,
                 headers,
                 None,
-                Some(endpoint.as_str()),
+                (!kind.is_read_only()).then_some(endpoint.as_str()),
                 scratch,
                 out,
             );
@@ -1635,5 +1763,42 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::SystemUsers,
             "User created.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ppp_server_menus_are_read_only_and_hide_secret() {
+        let menus = [
+            (WinKind::pptp_server(), "/rest/interface/pptp-server/server"),
+            (WinKind::l2tp_server(), "/rest/interface/l2tp-server/server"),
+            (WinKind::sstp_server(), "/rest/interface/sstp-server/server"),
+        ];
+        for (kind, expected_endpoint) in menus {
+            assert!(
+                kind.is_read_only(),
+                "{expected_endpoint} should be read-only"
+            );
+            let WinKind::Generic {
+                endpoint,
+                keys,
+                headers,
+                ..
+            } = &kind
+            else {
+                panic!("PPP server menu should be a generic table");
+            };
+            assert_eq!(endpoint, expected_endpoint);
+            assert_eq!(keys.len(), headers.len());
+            assert!(keys.contains(&"enabled"));
+            assert!(keys.contains(&"default-profile"));
+            assert!(
+                !keys.iter().any(|key| key.contains("secret")),
+                "secret fields must not be displayed"
+            );
+        }
     }
 }

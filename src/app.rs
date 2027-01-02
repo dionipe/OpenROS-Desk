@@ -1323,6 +1323,9 @@ impl OpenRosDeskApp {
                         ),
                     );
                     leaf(ui, "Log", WinKind::Log);
+                    leaf(ui, "PPTP Server", WinKind::pptp_server());
+                    leaf(ui, "L2TP Server", WinKind::l2tp_server());
+                    leaf(ui, "SSTP Server", WinKind::sstp_server());
                     leaf(ui, "New Terminal", WinKind::Terminal);
                     leaf(
                         ui,
