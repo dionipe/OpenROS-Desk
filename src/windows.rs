@@ -8,7 +8,10 @@ use egui_plot::{Bar, BarChart, Legend, Line, Plot, PlotPoints};
 use serde_json::{Value, json};
 
 use crate::mndp::format_uptime;
-use crate::telemetry::{TelemetryHistory, format_bps, format_bytes, parse_numeric_prefix};
+use crate::telemetry::{
+    TelemetryHistory, format_bps, format_bytes, format_packets, interface_counter,
+    parse_numeric_prefix,
+};
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -78,7 +81,7 @@ impl WinKind {
     pub fn default_size(&self) -> [f32; 2] {
         match self {
             Self::Dashboard => [640.0, 480.0],
-            Self::Interfaces => [700.0, 340.0],
+            Self::Interfaces => [980.0, 340.0],
             Self::Sfp(_) => [560.0, 350.0],
             Self::IpAddresses => [600.0, 310.0],
             Self::IpRoutes => [620.0, 310.0],
@@ -879,9 +882,16 @@ fn render_interfaces(
         .column(Column::auto().at_least(50.0))
         .column(Column::auto().at_least(80.0))
         .column(Column::auto().at_least(80.0))
+        .column(Column::auto().at_least(75.0))
+        .column(Column::auto().at_least(75.0))
+        .column(Column::auto().at_least(80.0))
+        .column(Column::auto().at_least(80.0))
         .column(Column::remainder().at_least(60.0))
         .header(22.0, |mut h| {
-            for t in ["Name", "Type", "MTU", "MAC", "State", "RX", "TX", "SFP"] {
+            for t in [
+                "Name", "Type", "MTU", "MAC", "State", "RX", "TX", "RX Drop", "TX Drop",
+                "RX Error", "TX Error", "SFP",
+            ] {
                 h.col(|ui| {
                     ui.strong(t);
                 });
@@ -940,6 +950,26 @@ fn render_interfaces(
                                 .size(11.5),
                         );
                     });
+                    // Cumulative drop/error counters from the overview
+                    // payload. A missing field shows "-"; a non-zero drop
+                    // is amber and a non-zero error is red so a bad cable
+                    // or port stands out without reading every number.
+                    for (key, warn) in [
+                        ("rx_drops", theme::WARN_AMBER),
+                        ("tx_drops", theme::WARN_AMBER),
+                        ("rx_errors", theme::ERR_RED),
+                        ("tx_errors", theme::ERR_RED),
+                    ] {
+                        let counter = interface_counter(&i, key);
+                        row.col(|ui| {
+                            let (text, color) = match counter {
+                                Some(0) => ("0".to_string(), theme::MUTED),
+                                Some(n) => (format_packets(n), warn),
+                                None => ("-".to_string(), theme::MUTED),
+                            };
+                            ui.label(RichText::new(text).color(color).monospace().size(11.5));
+                        });
+                    }
                     row.col(|ui| {
                         if ui.small_button("DDM").clicked() {
                             out.push(WinAction::OpenSfp(name.clone()));
