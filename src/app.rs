@@ -1313,6 +1313,18 @@ impl OpenRosDeskApp {
                     );
                     leaf(
                         ui,
+                        "Bonding",
+                        WinKind::generic(
+                            "Bonding",
+                            "/rest/interface/bonding",
+                            &[
+                                ".id", "name", "slaves", "mode", "mtu", "disabled", "comment",
+                            ],
+                            &["ID", "Name", "Slaves", "Mode", "MTU", "Disabled", "Comment"],
+                        ),
+                    );
+                    leaf(
+                        ui,
                         "Bridge Port",
                         WinKind::generic(
                             "Bridge Ports",
@@ -1336,6 +1348,46 @@ impl OpenRosDeskApp {
                                 "Ingress Filtering",
                                 "Disabled",
                                 "Comment",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Bridge VLAN",
+                        WinKind::generic(
+                            "Bridge VLANs",
+                            "/rest/interface/bridge/vlan",
+                            &[
+                                ".id", "bridge", "vlan-ids", "tagged", "untagged", "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID", "Bridge", "VLAN IDs", "Tagged", "Untagged", "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Bridge Host",
+                        WinKind::generic_read_only(
+                            "Bridge Hosts",
+                            "/rest/interface/bridge/host",
+                            &[
+                                ".id",
+                                "mac-address",
+                                "on-interface",
+                                "bridge",
+                                "vid",
+                                "local",
+                            ],
+                            &[
+                                "ID",
+                                "MAC Address",
+                                "On Interface",
+                                "Bridge",
+                                "VID",
+                                "Local",
                             ],
                         ),
                     );

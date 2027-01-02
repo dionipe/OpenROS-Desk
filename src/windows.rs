@@ -2434,4 +2434,24 @@ mod tests {
         assert!(!menu_item(MenuGroup::Ipv6, "Addresses").is_read_only());
         assert!(!menu_item(MenuGroup::Ipv6, "Routes").is_read_only());
     }
+
+    #[test]
+    fn bridge_host_is_read_only() {
+        let host = WinKind::generic_read_only(
+            "Bridge Hosts",
+            "/rest/interface/bridge/host",
+            &[".id"],
+            &["ID"],
+        );
+        assert!(host.is_read_only());
+        let bonding = WinKind::generic("Bonding", "/rest/interface/bonding", &[".id"], &["ID"]);
+        assert!(!bonding.is_read_only());
+        let vlan = WinKind::generic(
+            "Bridge VLANs",
+            "/rest/interface/bridge/vlan",
+            &[".id"],
+            &["ID"],
+        );
+        assert!(!vlan.is_read_only());
+    }
 }
