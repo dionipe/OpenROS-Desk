@@ -618,6 +618,61 @@ impl MenuGroup {
                     ),
                 ),
                 (
+                    "OSPF Area",
+                    WinKind::generic(
+                        "OSPF Areas",
+                        "/rest/routing/ospf/area",
+                        &[".id", "name", "area-id", "instance", "disabled"],
+                        &["ID", "Name", "Area ID", "Instance", "Disabled"],
+                    ),
+                ),
+                (
+                    "OSPF Interface Template",
+                    WinKind::generic(
+                        "OSPF Interface Templates",
+                        "/rest/routing/ospf/interface-template",
+                        &[
+                            ".id",
+                            "area",
+                            "networks",
+                            "interfaces",
+                            "passive",
+                            "disabled",
+                        ],
+                        &[
+                            "ID",
+                            "Area",
+                            "Networks",
+                            "Interfaces",
+                            "Passive",
+                            "Disabled",
+                        ],
+                    ),
+                ),
+                (
+                    "OSPF Neighbor",
+                    WinKind::generic_read_only(
+                        "OSPF Neighbors",
+                        "/rest/routing/ospf/neighbor",
+                        &[
+                            "router-id",
+                            "address",
+                            "interface",
+                            "state",
+                            "priority",
+                            "dead-time-ms",
+                        ],
+                        &[
+                            "Router ID",
+                            "Address",
+                            "Interface",
+                            "State",
+                            "Priority",
+                            "Dead Time (ms)",
+                        ],
+                    ),
+                ),
+                (
                     "Filters",
                     WinKind::generic(
                         "Routing Filters",
@@ -2173,5 +2228,12 @@ mod tests {
                 "{label} should be read-only"
             );
         }
+    }
+
+    #[test]
+    fn ospf_neighbor_is_read_only() {
+        assert!(menu_item(MenuGroup::Routing, "OSPF Neighbor").is_read_only());
+        assert!(!menu_item(MenuGroup::Routing, "OSPF Area").is_read_only());
+        assert!(!menu_item(MenuGroup::Routing, "OSPF Interface Template").is_read_only());
     }
 }
