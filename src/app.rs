@@ -15,14 +15,84 @@ use crate::store::{DeskStore, SavedRouter};
 use crate::telemetry::{TelemetryHistory, parse_sfp_monitor};
 use crate::theme;
 use crate::windows::{
-    CrudModal, CveFilter, MenuGroup, RouterData, UiScratch, WinAction, WinKind, modal_to_request,
-    render_crud_modal, render_window_body,
+    BackupOp, BackupState, CrudModal, CveFilter, MenuGroup, ModalMethod, PendingDisableItem,
+    RouterData, UiScratch, WinAction, WinKind, backup_command, generic_toggle_request,
+    interface_toggle_request, modal_to_request, ping_command, render_crud_modal,
+    render_disable_interface_confirm, render_disable_item_confirm, render_window_body,
+    traceroute_command,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LauncherTab {
     Saved,
     Neighbors,
+}
+
+/// Safe Mode operation sent to the router through `POST /rest/exec`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SafeModeAction {
+    Take,
+    Release,
+    Rollback,
+}
+
+impl SafeModeAction {
+    fn command(self) -> &'static str {
+        match self {
+            Self::Take => "safe-mode take",
+            Self::Release => "safe-mode release",
+            Self::Rollback => "safe-mode rollback",
+        }
+    }
+
+    fn ok_msg(self) -> &'static str {
+        match self {
+            Self::Take => "Safe Mode is active.",
+            Self::Release => "Safe Mode released; changes saved.",
+            Self::Rollback => "Safe Mode rolled back; changes discarded.",
+        }
+    }
+}
+
+/// Confirmation dialog shown from the Safe Mode top-bar button.
+///
+/// Rollback always passes through `ConfirmRollback` as a second step;
+/// the `Active` dialog itself never runs a rollback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SafeModeDialog {
+    Take,
+    Active,
+    ConfirmRollback,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SafeModeChoice {
+    ConfirmTake,
+    Release,
+    AskRollback,
+    ConfirmRollback,
+    Cancel,
+}
+
+/// Apply a dialog choice, returning the next dialog (if any) and the
+/// action to run (if any). Choices that do not belong to the current
+/// dialog are ignored and leave the dialog open.
+fn safe_mode_transition(
+    dialog: SafeModeDialog,
+    choice: SafeModeChoice,
+) -> (Option<SafeModeDialog>, Option<SafeModeAction>) {
+    match (dialog, choice) {
+        (_, SafeModeChoice::Cancel) => (None, None),
+        (SafeModeDialog::Take, SafeModeChoice::ConfirmTake) => (None, Some(SafeModeAction::Take)),
+        (SafeModeDialog::Active, SafeModeChoice::Release) => (None, Some(SafeModeAction::Release)),
+        (SafeModeDialog::Active, SafeModeChoice::AskRollback) => {
+            (Some(SafeModeDialog::ConfirmRollback), None)
+        }
+        (SafeModeDialog::ConfirmRollback, SafeModeChoice::ConfirmRollback) => {
+            (None, Some(SafeModeAction::Rollback))
+        }
+        _ => (Some(dialog), None),
+    }
 }
 
 enum BgEvent {
@@ -42,6 +112,15 @@ enum BgEvent {
         res: Result<Value, RequestError>,
     },
     Ping(Result<Value, RequestError>),
+    Traceroute(Result<Value, RequestError>),
+    Torch(Result<Value, RequestError>),
+    // Carries only the operation and file name: the command itself holds
+    // the backup password and is never stored or shown.
+    Backup {
+        op: BackupOp,
+        name: String,
+        res: Result<Value, RequestError>,
+    },
     Action {
         ok_msg: String,
         refresh: WinKind,
@@ -97,6 +176,9 @@ pub struct OpenRosDeskApp {
     open_windows: Vec<OpenWindow>,
     active_flyout: Option<(MenuGroup, f32)>,
     active_modal: Option<CrudModal>,
+    safe_mode_dialog: Option<SafeModeDialog>,
+    pending_disable_interface: Option<String>,
+    pending_disable_item: Option<PendingDisableItem>,
     status_msg: Option<(String, bool)>,
     busy: bool,
     auto_poll: bool,
@@ -115,7 +197,23 @@ pub struct OpenRosDeskApp {
     term_input: String,
     term_history: Vec<(String, String, bool)>,
     ping_target: String,
+    ping_count: u32,
+    ping_size: u32,
+    ping_interface: String,
     ping_output: String,
+    traceroute_target: String,
+    traceroute_max_hops: u32,
+    traceroute_interface: String,
+    traceroute_output: String,
+    torch_interface: String,
+    torch_duration: u32,
+    torch_protocol: String,
+    torch_port: String,
+    torch_src: String,
+    torch_dst: String,
+    torch_rows: Vec<Value>,
+    torch_status: String,
+    backup: BackupState,
 
     connect_rx: Option<Receiver<Result<(RouterClient, Value), RequestError>>>,
 }
@@ -148,6 +246,9 @@ impl OpenRosDeskApp {
             open_windows: Vec::new(),
             active_flyout: None,
             active_modal: None,
+            safe_mode_dialog: None,
+            pending_disable_interface: None,
+            pending_disable_item: None,
             status_msg: None,
             busy: false,
             auto_poll: true,
@@ -162,7 +263,23 @@ impl OpenRosDeskApp {
             term_input: String::new(),
             term_history: Vec::new(),
             ping_target: "1.1.1.1".into(),
+            ping_count: 4,
+            ping_size: 56,
+            ping_interface: String::new(),
             ping_output: String::new(),
+            traceroute_target: "1.1.1.1".into(),
+            traceroute_max_hops: 15,
+            traceroute_interface: String::new(),
+            traceroute_output: String::new(),
+            torch_interface: String::new(),
+            torch_duration: 3,
+            torch_protocol: "any".into(),
+            torch_port: String::new(),
+            torch_src: String::new(),
+            torch_dst: String::new(),
+            torch_rows: Vec::new(),
+            torch_status: String::new(),
+            backup: BackupState::default(),
             connect_rx: None,
         }
     }
@@ -370,6 +487,7 @@ impl OpenRosDeskApp {
                         WinKind::FirewallFilter => self.data.firewall_rules = arr,
                         WinKind::SystemUsers => self.data.users = arr,
                         WinKind::Log => self.data.logs = arr,
+                        WinKind::Backup => self.data.backup_files = arr,
                         WinKind::Generic { endpoint, .. } => {
                             self.data.generic_tables.insert(endpoint, arr);
                         }
@@ -407,6 +525,76 @@ impl OpenRosDeskApp {
                             .to_string();
                     }
                     Err(e) => self.ping_output = format!("Error: {e}"),
+                },
+                BgEvent::Traceroute(res) => match res {
+                    Ok(v) => {
+                        self.traceroute_output = v
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                    }
+                    Err(e) => self.traceroute_output = format!("Error: {e}"),
+                },
+                BgEvent::Torch(res) => match res {
+                    Ok(v) => {
+                        self.torch_rows = v
+                            .get("rows")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default();
+                        let text = v.get("text").and_then(Value::as_str).unwrap_or("");
+                        let total = text
+                            .lines()
+                            .find(|l| l.starts_with("Total:"))
+                            .unwrap_or("")
+                            .to_string();
+                        self.torch_status = if self.torch_rows.is_empty() {
+                            "Tidak ada flow pada sampling ini; interface mungkin \
+                             tidak ada atau sedang tidak ada traffic."
+                                .into()
+                        } else if total.is_empty() {
+                            format!("{} flow", self.torch_rows.len())
+                        } else {
+                            total
+                        };
+                    }
+                    Err(e) => {
+                        self.torch_rows.clear();
+                        self.torch_status = format!("Error: {e}");
+                    }
+                },
+                BgEvent::Backup { op, name, res } => match res {
+                    Ok(v) => {
+                        self.backup.output = v
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        self.status_msg = Some((
+                            match op {
+                                BackupOp::Save => format!("Saved backup {name}."),
+                                BackupOp::Verify => format!("Backup {name} verified."),
+                                BackupOp::Load => format!("Backup {name} restored."),
+                            },
+                            false,
+                        ));
+                        self.refresh_window(&WinKind::Backup);
+                        self.refresh_window(&WinKind::generic(
+                            "File List",
+                            "/rest/file",
+                            &[".id", "name", "type", "size"],
+                            &["ID", "Name", "Type", "Size"],
+                        ));
+                        if op == BackupOp::Load {
+                            self.refresh_window(&WinKind::Dashboard);
+                        }
+                    }
+                    Err(e) => {
+                        self.backup.output = format!("Error: {e}");
+                        self.status_msg = Some((e.to_string(), true));
+                    }
                 },
                 BgEvent::Action {
                     ok_msg,
@@ -449,9 +637,11 @@ impl OpenRosDeskApp {
         self.last_poll = Instant::now();
         thread::spawn(move || {
             let ev = match &kind_owned {
-                WinKind::Dashboard | WinKind::Interfaces => {
-                    BgEvent::Overview(client.get_json("/rest/webfig/overview"))
-                }
+                WinKind::Dashboard
+                | WinKind::Interfaces
+                | WinKind::Ping
+                | WinKind::Traceroute
+                | WinKind::Torch => BgEvent::Overview(client.get_json("/rest/webfig/overview")),
                 WinKind::Sfp(iface) => {
                     let cmd = format!("/interface ethernet monitor {iface}");
                     let res = client.post_json("/rest/exec", &json!({ "command": cmd }));
@@ -491,7 +681,11 @@ impl OpenRosDeskApp {
                         res: client.get_json(&url),
                     }
                 }
-                WinKind::Terminal | WinKind::Ping => return,
+                WinKind::Backup => BgEvent::Table {
+                    kind: kind_owned,
+                    res: client.get_json("/rest/file"),
+                },
+                WinKind::Terminal => return,
             };
             let _ = tx.send(ev);
         });
@@ -508,14 +702,62 @@ impl OpenRosDeskApp {
                 }
                 WinAction::OpenModal(m) => self.active_modal = Some(m),
                 WinAction::CloseModal => self.active_modal = None,
-                WinAction::SubmitModal(m) => {
-                    self.active_modal = None;
+                WinAction::RequestDisableInterface(name) => {
+                    self.pending_disable_interface = Some(name);
+                }
+                WinAction::CancelDisableInterface => self.pending_disable_interface = None,
+                WinAction::SetInterfaceDisabled { name, disabled } => {
+                    self.pending_disable_interface = None;
                     if let Some(client) = self.client.clone() {
-                        let (path, body, refresh, ok_msg) = modal_to_request(&m);
+                        let (path, body, ok_msg) = interface_toggle_request(&name, disabled);
                         let tx = self.tx.clone();
                         self.busy = true;
                         thread::spawn(move || {
-                            let res = client.post_json(path, &body);
+                            let res = client.put_json(path, &body);
+                            let _ = tx.send(BgEvent::Action {
+                                ok_msg,
+                                refresh: WinKind::Interfaces,
+                                res,
+                            });
+                        });
+                    }
+                }
+                WinAction::RequestDisableItem(pending) => {
+                    self.pending_disable_item = Some(pending);
+                }
+                WinAction::CancelDisableItem => self.pending_disable_item = None,
+                WinAction::SetItemDisabled {
+                    endpoint,
+                    id,
+                    disabled,
+                    refresh,
+                } => {
+                    self.pending_disable_item = None;
+                    if let Some(client) = self.client.clone() {
+                        let (path, body, ok_msg) = generic_toggle_request(&endpoint, &id, disabled);
+                        let tx = self.tx.clone();
+                        self.busy = true;
+                        thread::spawn(move || {
+                            let res = client.post_json(&path, &body);
+                            let _ = tx.send(BgEvent::Action {
+                                ok_msg,
+                                refresh,
+                                res,
+                            });
+                        });
+                    }
+                }
+                WinAction::SubmitModal(m) => {
+                    self.active_modal = None;
+                    if let Some(client) = self.client.clone() {
+                        let (method, path, body, refresh, ok_msg) = modal_to_request(&m);
+                        let tx = self.tx.clone();
+                        self.busy = true;
+                        thread::spawn(move || {
+                            let res = match method {
+                                ModalMethod::Put => client.put_json(path, &body),
+                                ModalMethod::Post => client.post_json(path, &body),
+                            };
                             let _ = tx.send(BgEvent::Action {
                                 ok_msg: ok_msg.into(),
                                 refresh,
@@ -552,15 +794,85 @@ impl OpenRosDeskApp {
                         });
                     }
                 }
-                WinAction::RunPing(target) => {
+                WinAction::RunPing {
+                    target,
+                    count,
+                    size,
+                    interface,
+                } => {
+                    let Some(cmd) = ping_command(&target, count, size, &interface) else {
+                        self.ping_output = "Target/interface tidak valid.".into();
+                        continue;
+                    };
                     if let Some(client) = self.client.clone() {
                         let tx = self.tx.clone();
                         self.busy = true;
                         self.ping_output = format!("Running ping to {target}...");
-                        let cmd = format!("/tool ping count=4 address={target}");
                         thread::spawn(move || {
                             let res = client.post_json("/rest/exec", &json!({ "command": cmd }));
                             let _ = tx.send(BgEvent::Ping(res));
+                        });
+                    }
+                }
+                WinAction::RunTraceroute {
+                    target,
+                    max_hops,
+                    interface,
+                } => {
+                    let Some(cmd) = traceroute_command(&target, max_hops, &interface) else {
+                        self.traceroute_output = "Target/interface tidak valid.".into();
+                        continue;
+                    };
+                    if let Some(client) = self.client.clone() {
+                        let tx = self.tx.clone();
+                        self.busy = true;
+                        self.traceroute_output = format!("Running traceroute to {target}...");
+                        thread::spawn(move || {
+                            let res = client.post_json("/rest/exec", &json!({ "command": cmd }));
+                            let _ = tx.send(BgEvent::Traceroute(res));
+                        });
+                    }
+                }
+                WinAction::RunTorch {
+                    command,
+                    interface,
+                    duration,
+                } => {
+                    if let Some(client) = self.client.clone() {
+                        let tx = self.tx.clone();
+                        self.busy = true;
+                        self.torch_status =
+                            format!("Sampling {interface} selama {duration} detik...");
+                        thread::spawn(move || {
+                            let res =
+                                client.post_json("/rest/exec", &json!({ "command": command }));
+                            let _ = tx.send(BgEvent::Torch(res));
+                        });
+                    }
+                }
+                WinAction::RunBackup(req) => {
+                    // The password field is cleared as soon as the request
+                    // is taken over, whatever happens next.
+                    self.backup.password.clear();
+                    let Some(cmd) = backup_command(req.op, &req.name, &req.password) else {
+                        self.status_msg = Some(("Invalid backup name or password.".into(), true));
+                        continue;
+                    };
+                    if let Some(client) = self.client.clone() {
+                        let tx = self.tx.clone();
+                        self.busy = true;
+                        self.backup.output = match req.op {
+                            BackupOp::Save => format!("Saving {}...", req.name),
+                            BackupOp::Verify => format!("Verifying {}...", req.name),
+                            BackupOp::Load => format!("Loading {}...", req.name),
+                        };
+                        thread::spawn(move || {
+                            let res = client.post_json("/rest/exec", &json!({ "command": cmd }));
+                            let _ = tx.send(BgEvent::Backup {
+                                op: req.op,
+                                name: req.name,
+                                res,
+                            });
                         });
                     }
                 }
@@ -580,16 +892,173 @@ impl OpenRosDeskApp {
         }
     }
 
+    fn run_safe_mode(&mut self, action: SafeModeAction) {
+        if let Some(client) = self.client.clone() {
+            let tx = self.tx.clone();
+            self.busy = true;
+            thread::spawn(move || {
+                let res = client.post_json("/rest/exec", &json!({ "command": action.command() }));
+                let _ = tx.send(BgEvent::Action {
+                    ok_msg: action.ok_msg().into(),
+                    // Refresh the overview so the top-bar state comes
+                    // from the router, not from a local guess.
+                    refresh: WinKind::Dashboard,
+                    res,
+                });
+            });
+        }
+    }
+
+    fn render_safe_mode_dialog(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.safe_mode_dialog else {
+            return;
+        };
+        let mut choice: Option<SafeModeChoice> = None;
+        let busy = self.busy;
+        egui::Window::new("Safe Mode")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                match dialog {
+                    SafeModeDialog::Take => {
+                        ui.label(
+                            "Turning on Safe Mode takes a snapshot of the \
+                             current configuration. While Safe Mode is active, \
+                             changes are not saved permanently: Release commits \
+                             and saves them, Rollback restores the snapshot and \
+                             discards every change made since Safe Mode was taken.",
+                        );
+                        ui.add_space(6.0);
+                        ui.colored_label(
+                            theme::WARN_AMBER,
+                            "Safe Mode is global on the router, not per user. \
+                             Anyone else who can run commands can also release \
+                             or roll back this Safe Mode.",
+                        );
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !busy,
+                                    egui::Button::new(
+                                        RichText::new("Turn On Safe Mode")
+                                            .color(theme::OK_GREEN)
+                                            .strong(),
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                choice = Some(SafeModeChoice::ConfirmTake);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                choice = Some(SafeModeChoice::Cancel);
+                            }
+                        });
+                    }
+                    SafeModeDialog::Active => {
+                        ui.label(
+                            "Safe Mode is active. Changes made since it was \
+                             taken have not been saved permanently.",
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            "Release: commit and save all changes, then turn \
+                             Safe Mode off.",
+                        );
+                        ui.label(
+                            "Rollback: discard all changes made since Safe Mode \
+                             was taken and restore the snapshot. You will be \
+                             asked to confirm once more.",
+                        );
+                        ui.add_space(6.0);
+                        ui.colored_label(
+                            theme::WARN_AMBER,
+                            "Safe Mode is global on the router, not per user, \
+                             so changes made by other users since the snapshot \
+                             are saved or discarded as well.",
+                        );
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !busy,
+                                    egui::Button::new(
+                                        RichText::new("Release").color(theme::OK_GREEN).strong(),
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                choice = Some(SafeModeChoice::Release);
+                            }
+                            if ui.button("Rollback...").clicked() {
+                                choice = Some(SafeModeChoice::AskRollback);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                choice = Some(SafeModeChoice::Cancel);
+                            }
+                        });
+                    }
+                    SafeModeDialog::ConfirmRollback => {
+                        ui.colored_label(
+                            theme::ERR_RED,
+                            RichText::new(
+                                "Rollback will discard ALL configuration changes \
+                                 made since Safe Mode was taken and restore the \
+                                 snapshot from that moment. This cannot be undone.",
+                            )
+                            .strong(),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            "Including changes made by other users while Safe \
+                             Mode was active.",
+                        );
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            let btn = egui::Button::new(
+                                RichText::new("Yes, Roll Back Now")
+                                    .color(theme::CREAM)
+                                    .strong(),
+                            )
+                            .fill(theme::ERR_RED);
+                            if ui.add_enabled(!busy, btn).clicked() {
+                                choice = Some(SafeModeChoice::ConfirmRollback);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                choice = Some(SafeModeChoice::Cancel);
+                            }
+                        });
+                    }
+                }
+            });
+        if let Some(choice) = choice {
+            let (next, action) = safe_mode_transition(dialog, choice);
+            self.safe_mode_dialog = next;
+            if let Some(action) = action {
+                self.run_safe_mode(action);
+            }
+        }
+    }
+
     fn disconnect(&mut self) {
         self.client = None;
         self.open_windows.clear();
         self.active_flyout = None;
         self.active_modal = None;
+        self.safe_mode_dialog = None;
+        self.pending_disable_interface = None;
+        self.pending_disable_item = None;
         self.data.clear();
         self.telemetry.clear();
         self.chart_iface.clear();
         self.term_history.clear();
         self.ping_output.clear();
+        self.traceroute_output.clear();
+        self.torch_rows.clear();
+        self.torch_status.clear();
+        self.backup = BackupState::default();
         self.status_msg = None;
         self.busy = false;
     }
@@ -1096,15 +1565,39 @@ impl OpenRosDeskApp {
                         if ui.button("Disconnect").clicked() {
                             self.disconnect();
                         }
-                        if safe_mode {
-                            ui.label(
-                                RichText::new(" Safe Mode ")
-                                    .background_color(theme::WARN_AMBER)
-                                    .color(theme::BG)
-                                    .strong(),
-                            );
+                        let safe_btn = egui::Button::new(
+                            RichText::new("Safe Mode")
+                                .color(if safe_mode { theme::BG } else { theme::MUTED })
+                                .strong()
+                                .size(12.0),
+                        )
+                        .fill(if safe_mode {
+                            theme::WARN_AMBER
                         } else {
-                            ui.label(RichText::new("Safe Mode").color(theme::MUTED).size(12.0));
+                            theme::PANEL_HOVER
+                        })
+                        .stroke(Stroke::new(
+                            1.0_f32,
+                            if safe_mode {
+                                theme::WARN_AMBER
+                            } else {
+                                theme::BORDER
+                            },
+                        ));
+                        if ui
+                            .add_enabled(!self.busy, safe_btn)
+                            .on_hover_text(if safe_mode {
+                                "Safe Mode is active \u{2014} click to Release or Rollback"
+                            } else {
+                                "Click to turn on Safe Mode"
+                            })
+                            .clicked()
+                        {
+                            self.safe_mode_dialog = Some(if safe_mode {
+                                SafeModeDialog::Active
+                            } else {
+                                SafeModeDialog::Take
+                            });
                         }
                         ui.separator();
                         if ui.button("Close All").clicked() {
@@ -1267,12 +1760,70 @@ impl OpenRosDeskApp {
                     leaf(ui, "Interfaces", WinKind::Interfaces);
                     leaf(
                         ui,
+                        "Interface List",
+                        WinKind::generic(
+                            "Interface Lists",
+                            "/rest/interface/list",
+                            &[".id", "name", "include", "exclude"],
+                            &["ID", "Name", "Include", "Exclude"],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Interface List Member",
+                        WinKind::generic(
+                            "Interface List Members",
+                            "/rest/interface/list/member",
+                            &[".id", "list", "interface"],
+                            &["ID", "List", "Interface"],
+                        ),
+                    );
+                    leaf(
+                        ui,
                         "WireGuard",
                         WinKind::generic(
                             "WireGuard",
                             "/rest/generic/interface/wireguard",
                             &[".id", "name", "listen-port", "mtu", "public-key"],
                             &["ID", "Name", "Port", "MTU", "Public Key"],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "WireGuard Peers",
+                        WinKind::generic(
+                            "WireGuard Peers",
+                            "/rest/interface/wireguard/peers",
+                            &[
+                                ".id",
+                                "name",
+                                "interface",
+                                "allowed-address",
+                                "endpoint-address",
+                                "endpoint-port",
+                                "current-endpoint-address",
+                                "last-handshake",
+                                "rx",
+                                "tx",
+                                "disabled",
+                                "comment",
+                                "public-key",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Interface",
+                                "Allowed Address",
+                                "Endpoint",
+                                "Endpoint Port",
+                                "Current Endpoint",
+                                "Last Handshake",
+                                "RX",
+                                "TX",
+                                "Disabled",
+                                "Comment",
+                                "Public Key",
+                            ],
                         ),
                     );
                     leaf(
@@ -1287,12 +1838,152 @@ impl OpenRosDeskApp {
                     );
                     leaf(
                         ui,
+                        "VLAN",
+                        WinKind::generic(
+                            "VLAN Interfaces",
+                            "/rest/interface/vlan",
+                            &[
+                                ".id",
+                                "name",
+                                "interface",
+                                "vlan-id",
+                                "mtu",
+                                "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Interface",
+                                "VLAN ID",
+                                "MTU",
+                                "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Bonding",
+                        WinKind::generic(
+                            "Bonding",
+                            "/rest/interface/bonding",
+                            &[
+                                ".id", "name", "slaves", "mode", "mtu", "disabled", "comment",
+                            ],
+                            &["ID", "Name", "Slaves", "Mode", "MTU", "Disabled", "Comment"],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Bridge Port",
+                        WinKind::generic(
+                            "Bridge Ports",
+                            "/rest/interface/bridge/port",
+                            &[
+                                ".id",
+                                "interface",
+                                "bridge",
+                                "pvid",
+                                "frame-types",
+                                "ingress-filtering",
+                                "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID",
+                                "Interface",
+                                "Bridge",
+                                "PVID",
+                                "Frame Types",
+                                "Ingress Filtering",
+                                "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Bridge VLAN",
+                        WinKind::generic(
+                            "Bridge VLANs",
+                            "/rest/interface/bridge/vlan",
+                            &[
+                                ".id", "bridge", "vlan-ids", "tagged", "untagged", "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID", "Bridge", "VLAN IDs", "Tagged", "Untagged", "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Bridge Host",
+                        WinKind::generic_read_only(
+                            "Bridge Hosts",
+                            "/rest/interface/bridge/host",
+                            &[
+                                ".id",
+                                "mac-address",
+                                "on-interface",
+                                "bridge",
+                                "vid",
+                                "local",
+                            ],
+                            &[
+                                "ID",
+                                "MAC Address",
+                                "On Interface",
+                                "Bridge",
+                                "VID",
+                                "Local",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
                         "PPP",
                         WinKind::generic(
                             "PPP Secrets",
                             "/rest/ppp/secret",
                             &[".id", "name", "service", "profile", "disabled"],
                             &["ID", "Name", "Service", "Profile", "Disabled"],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "PPP Profile",
+                        WinKind::generic(
+                            "PPP Profiles",
+                            "/rest/ppp/profile",
+                            &[
+                                ".id",
+                                "name",
+                                "local-address",
+                                "remote-address",
+                                "dns-server",
+                                "rate-limit",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Local Address",
+                                "Remote Address",
+                                "DNS Server",
+                                "Rate Limit",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "PPP Active",
+                        WinKind::generic(
+                            "PPP Active Sessions",
+                            "/rest/ppp/active",
+                            &["name", "service", "caller-id", "address", "uptime"],
+                            &["Name", "Service", "Caller ID", "Address", "Uptime"],
                         ),
                     );
                     ui.separator();
@@ -1314,12 +2005,46 @@ impl OpenRosDeskApp {
                     );
                     leaf(
                         ui,
+                        "Queue Tree",
+                        WinKind::generic(
+                            "Queue Tree",
+                            "/rest/queue/tree",
+                            &[
+                                ".id",
+                                "name",
+                                "parent",
+                                "packet-mark",
+                                "max-limit",
+                                "priority",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Parent",
+                                "Packet Mark",
+                                "Max Limit",
+                                "Priority",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Queue Type",
+                        WinKind::generic(
+                            "Queue Types",
+                            "/rest/queue/type",
+                            &[".id", "name", "kind"],
+                            &["ID", "Name", "Kind"],
+                        ),
+                    );
+                    leaf(
+                        ui,
                         "Files",
                         WinKind::generic(
                             "File List",
                             "/rest/file",
-                            &[".id", "name", "type", "size"],
-                            &["ID", "Name", "Type", "Size"],
+                            &[".id", "name", "type", "size", "mtime"],
+                            &["ID", "Name", "Type", "Size", "Mtime"],
                         ),
                     );
                     leaf(ui, "Log", WinKind::Log);
@@ -1412,7 +2137,23 @@ impl OpenRosDeskApp {
                     term_input: &mut self.term_input,
                     term_history: &self.term_history,
                     ping_target: &mut self.ping_target,
+                    ping_count: &mut self.ping_count,
+                    ping_size: &mut self.ping_size,
+                    ping_interface: &mut self.ping_interface,
                     ping_output: &self.ping_output,
+                    traceroute_target: &mut self.traceroute_target,
+                    traceroute_max_hops: &mut self.traceroute_max_hops,
+                    traceroute_interface: &mut self.traceroute_interface,
+                    traceroute_output: &self.traceroute_output,
+                    torch_interface: &mut self.torch_interface,
+                    torch_duration: &mut self.torch_duration,
+                    torch_protocol: &mut self.torch_protocol,
+                    torch_port: &mut self.torch_port,
+                    torch_src: &mut self.torch_src,
+                    torch_dst: &mut self.torch_dst,
+                    torch_rows: &self.torch_rows,
+                    torch_status: &self.torch_status,
+                    backup: &mut self.backup,
                     cve_filter: &mut self.cve_filter,
                     cve_layer: &mut self.cve_layer,
                     busy: self.busy,
@@ -1476,6 +2217,16 @@ impl OpenRosDeskApp {
             render_crud_modal(ctx, modal, &mut pending_actions);
         }
 
+        self.render_safe_mode_dialog(ctx);
+
+        if let Some(name) = self.pending_disable_interface.clone() {
+            render_disable_interface_confirm(ctx, &name, &mut pending_actions);
+        }
+
+        if let Some(pending) = self.pending_disable_item.clone() {
+            render_disable_item_confirm(ctx, &pending, &mut pending_actions);
+        }
+
         if !pending_actions.is_empty() {
             self.handle_actions(pending_actions);
         }
@@ -1491,5 +2242,67 @@ impl eframe::App for OpenRosDeskApp {
             self.render_launcher(ctx);
         }
         ctx.request_repaint_after(Duration::from_millis(250));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_mode_commands_match_engine_verbs() {
+        assert_eq!(SafeModeAction::Take.command(), "safe-mode take");
+        assert_eq!(SafeModeAction::Release.command(), "safe-mode release");
+        assert_eq!(SafeModeAction::Rollback.command(), "safe-mode rollback");
+    }
+
+    #[test]
+    fn take_and_release_run_after_one_confirmation() {
+        assert_eq!(
+            safe_mode_transition(SafeModeDialog::Take, SafeModeChoice::ConfirmTake),
+            (None, Some(SafeModeAction::Take))
+        );
+        assert_eq!(
+            safe_mode_transition(SafeModeDialog::Active, SafeModeChoice::Release),
+            (None, Some(SafeModeAction::Release))
+        );
+    }
+
+    #[test]
+    fn rollback_requires_a_second_confirmation() {
+        // Choosing Rollback in the active dialog only opens the hard
+        // confirmation; it must not run anything yet.
+        let (next, action) =
+            safe_mode_transition(SafeModeDialog::Active, SafeModeChoice::AskRollback);
+        assert_eq!(next, Some(SafeModeDialog::ConfirmRollback));
+        assert_eq!(action, None);
+
+        assert_eq!(
+            safe_mode_transition(
+                SafeModeDialog::ConfirmRollback,
+                SafeModeChoice::ConfirmRollback
+            ),
+            (None, Some(SafeModeAction::Rollback))
+        );
+    }
+
+    #[test]
+    fn cancel_and_mismatched_choices_run_nothing() {
+        for dialog in [
+            SafeModeDialog::Take,
+            SafeModeDialog::Active,
+            SafeModeDialog::ConfirmRollback,
+        ] {
+            assert_eq!(
+                safe_mode_transition(dialog, SafeModeChoice::Cancel),
+                (None, None)
+            );
+        }
+        // A rollback confirmation cannot be triggered from the take
+        // dialog, and the dialog stays open.
+        assert_eq!(
+            safe_mode_transition(SafeModeDialog::Take, SafeModeChoice::ConfirmRollback),
+            (Some(SafeModeDialog::Take), None)
+        );
     }
 }

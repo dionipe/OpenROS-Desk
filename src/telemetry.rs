@@ -142,6 +142,26 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Format a packet counter with thousands separators, keeping the exact
+/// value (unlike the scaled byte/rate formatters above).
+pub fn format_packets(packets: u64) -> String {
+    let digits = packets.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Read one cumulative interface counter (e.g. `rx_drops`) from an overview
+/// interface object. `None` when the server does not send the field or sends
+/// a non-numeric value, so the UI can show "-" instead of a fabricated zero.
+pub fn interface_counter(iface: &Value, key: &str) -> Option<u64> {
+    iface.get(key).and_then(Value::as_u64)
+}
 /// Extract structured key-value fields from `/rest/exec` output of
 /// `/interface ethernet monitor <iface>`.
 pub fn parse_sfp_monitor(resp: &Value) -> BTreeMap<String, String> {
@@ -247,7 +267,19 @@ mod tests {
             parsed_txt.get("sfp-tx-power").map(String::as_str),
             Some("-1.2dBm")
         );
+        assert_eq!(format_packets(0), "0");
+        assert_eq!(format_packets(1_234_567), "1,234,567");
+        // Drop/error counters: present values pass through, a server that
+        // does not send the field yields None (rendered as "-"), and a
+        // non-numeric value is not coerced into a fabricated counter.
+        let iface = json!({ "rx_drops": 7, "tx_errors": "3" });
+        assert_eq!(interface_counter(&iface, "rx_drops"), Some(7));
+        assert_eq!(interface_counter(&iface, "tx_drops"), None);
+        assert_eq!(interface_counter(&iface, "tx_errors"), None);
         assert_eq!(format_bps(1_500_000.0), "1.50 Mbps");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MiB");
+        assert_eq!(format_packets(0), "0");
+        assert_eq!(format_packets(999), "999");
+        assert_eq!(format_packets(1_234_567), "1,234,567");
     }
 }
