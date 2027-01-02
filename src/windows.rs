@@ -31,6 +31,8 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
+        /// Print-only table (singleton): no Remove button.
+        read_only: bool,
     },
 }
 
@@ -46,7 +48,33 @@ impl WinKind {
             endpoint: endpoint.to_string(),
             keys: keys.to_vec(),
             headers: headers.to_vec(),
+            read_only: false,
         }
+    }
+
+    /// Generic table whose rows cannot be removed (singleton/print-only
+    /// menus such as DNS settings), so no Remove button is shown.
+    pub fn generic_read_only(
+        title: &str,
+        endpoint: &str,
+        keys: &'static [&'static str],
+        headers: &'static [&'static str],
+    ) -> Self {
+        let mut kind = Self::generic(title, endpoint, keys, headers);
+        if let Self::Generic { read_only, .. } = &mut kind {
+            *read_only = true;
+        }
+        kind
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Generic {
+                read_only: true,
+                ..
+            }
+        )
     }
 
     pub fn title(&self) -> String {
@@ -163,6 +191,15 @@ impl MenuGroup {
                         "/rest/ip/dns/static",
                         &[".id", "name", "address", "type", "ttl"],
                         &["ID", "Name", "Address", "Type", "TTL"],
+                    ),
+                ),
+                (
+                    "DNS Settings",
+                    WinKind::generic_read_only(
+                        "DNS Settings",
+                        "/rest/ip/dns",
+                        &["servers", "allow-remote-requests"],
+                        &["Servers", "Allow Remote Requests"],
                     ),
                 ),
                 ("Firewall", WinKind::FirewallFilter),
@@ -328,6 +365,15 @@ impl MenuGroup {
                 ),
             ],
             Self::System => vec![
+                (
+                    "Identity",
+                    WinKind::generic_read_only(
+                        "Identity",
+                        "/rest/system/identity",
+                        &["name"],
+                        &["Name"],
+                    ),
+                ),
                 ("License (MIT)", WinKind::SystemLicense),
                 (
                     "Logging",
@@ -428,6 +474,13 @@ pub enum CrudModal {
         group: String,
         password: String,
     },
+    /// Singleton edit: POST /rest/system/identity (set, no .id).
+    Identity { name: String },
+    /// Singleton edit: POST /rest/ip/dns (set, no .id).
+    DnsSettings {
+        servers: String,
+        allow_remote_requests: bool,
+    },
 }
 
 impl CrudModal {
@@ -437,6 +490,8 @@ impl CrudModal {
             Self::Route { .. } => "New Route",
             Self::FirewallRule { .. } => "New Firewall Filter Rule",
             Self::User { .. } => "New User",
+            Self::Identity { .. } => "Edit Identity",
+            Self::DnsSettings { .. } => "Edit DNS Settings",
         }
     }
 }
@@ -522,12 +577,17 @@ fn winbox_toolbar(
     out: &mut Vec<WinAction>,
 ) {
     ui.horizontal(|ui| {
-        if let Some(m) = add_modal
-            && ui
-                .button(RichText::new("+ New").color(theme::ORANGE).strong())
+        if let Some(m) = add_modal {
+            let label = match m {
+                CrudModal::Identity { .. } | CrudModal::DnsSettings { .. } => "✎ Edit",
+                _ => "+ New",
+            };
+            if ui
+                .button(RichText::new(label).color(theme::ORANGE).strong())
                 .clicked()
-        {
-            out.push(WinAction::OpenModal(m));
+            {
+                out.push(WinAction::OpenModal(m));
+            }
         }
         if let Some(base) = delete_base {
             let can_del = selected_id.is_some_and(|s| !s.is_empty());
@@ -655,12 +715,35 @@ pub fn render_window_body(
                 rows,
                 keys,
                 headers,
-                None,
-                Some(endpoint.as_str()),
+                singleton_edit_modal(kind, rows),
+                (!kind.is_read_only()).then_some(endpoint.as_str()),
                 scratch,
                 out,
             );
         }
+    }
+}
+
+/// Edit dialog for the singleton menus that support it, prefilled from
+/// the loaded singleton row. Other read-only tables get no Edit button,
+/// and neither does a singleton whose row has not loaded yet.
+fn singleton_edit_modal(kind: &WinKind, rows: &[Value]) -> Option<CrudModal> {
+    if !kind.is_read_only() {
+        return None;
+    }
+    let WinKind::Generic { endpoint, .. } = kind else {
+        return None;
+    };
+    let row = rows.first()?;
+    match endpoint.as_str() {
+        "/rest/system/identity" => Some(CrudModal::Identity {
+            name: json_str(row, "name"),
+        }),
+        "/rest/ip/dns" => Some(CrudModal::DnsSettings {
+            servers: json_str(row, "servers"),
+            allow_remote_requests: json_str(row, "allow-remote-requests") == "yes",
+        }),
+        _ => None,
     }
 }
 
@@ -1555,11 +1638,32 @@ pub fn render_crud_modal(ctx: &egui::Context, modal: &mut CrudModal, out: &mut V
                         ui.add(egui::TextEdit::singleline(password).password(true));
                         ui.end_row();
                     }
+                    CrudModal::Identity { name } => {
+                        ui.label("Name:");
+                        ui.text_edit_singleline(name);
+                        ui.end_row();
+                    }
+                    CrudModal::DnsSettings {
+                        servers,
+                        allow_remote_requests,
+                    } => {
+                        ui.label("Servers:");
+                        ui.add(egui::TextEdit::singleline(servers).hint_text("1.1.1.1,8.8.8.8"));
+                        ui.end_row();
+                        ui.label("Allow Remote Requests:");
+                        ui.checkbox(allow_remote_requests, "");
+                        ui.end_row();
+                    }
                 });
             ui.add_space(10.0);
             ui.horizontal(|ui| {
+                let can_apply =
+                    !matches!(modal, CrudModal::Identity { name } if name.trim().is_empty());
                 if ui
-                    .button(RichText::new("Apply / OK").color(theme::BG).strong())
+                    .add_enabled(
+                        can_apply,
+                        egui::Button::new(RichText::new("Apply / OK").color(theme::BG).strong()),
+                    )
                     .clicked()
                 {
                     out.push(WinAction::SubmitModal(modal.clone()));
@@ -1571,13 +1675,24 @@ pub fn render_crud_modal(ctx: &egui::Context, modal: &mut CrudModal, out: &mut V
         });
 }
 
-pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'static str) {
+/// REST method for a modal submit: PUT adds a row, POST without a
+/// suffix sets a singleton (`<menu> set`, no `.id`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModalMethod {
+    Put,
+    Post,
+}
+
+pub fn modal_to_request(
+    modal: &CrudModal,
+) -> (ModalMethod, &'static str, Value, WinKind, &'static str) {
     match modal {
         CrudModal::IpAddress {
             address,
             interface,
             comment,
         } => (
+            ModalMethod::Put,
             "/rest/ip/address",
             json!({
                 "address": address.trim(),
@@ -1593,6 +1708,7 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             distance,
             comment,
         } => (
+            ModalMethod::Put,
             "/rest/ip/route",
             json!({
                 "dst-address": dst.trim(),
@@ -1610,6 +1726,7 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             dst_port,
             comment,
         } => (
+            ModalMethod::Put,
             "/rest/ip/firewall/filter",
             json!({
                 "chain": chain.trim(),
@@ -1626,6 +1743,7 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             group,
             password,
         } => (
+            ModalMethod::Put,
             "/rest/user",
             json!({
                 "name": name.trim(),
@@ -1635,5 +1753,113 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::SystemUsers,
             "User created.",
         ),
+        CrudModal::Identity { name } => (
+            ModalMethod::Post,
+            "/rest/system/identity",
+            json!({ "name": name.trim() }),
+            WinKind::generic_read_only("Identity", "/rest/system/identity", &["name"], &["Name"]),
+            "Identity updated.",
+        ),
+        CrudModal::DnsSettings {
+            servers,
+            allow_remote_requests,
+        } => (
+            ModalMethod::Post,
+            "/rest/ip/dns",
+            json!({
+                "servers": servers.trim(),
+                "allow-remote-requests": if *allow_remote_requests { "yes" } else { "no" },
+            }),
+            WinKind::generic_read_only(
+                "DNS Settings",
+                "/rest/ip/dns",
+                &["servers", "allow-remote-requests"],
+                &["Servers", "Allow Remote Requests"],
+            ),
+            "DNS settings updated.",
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn menu_item(group: MenuGroup, label: &str) -> WinKind {
+        group
+            .items()
+            .into_iter()
+            .find(|(name, _)| *name == label)
+            .map(|(_, kind)| kind)
+            .unwrap_or_else(|| panic!("menu item {label} not found"))
+    }
+
+    #[test]
+    fn add_modals_use_put_singletons_use_post() {
+        let (method, path, _, _, _) = modal_to_request(&CrudModal::IpAddress {
+            address: "10.0.0.1/24".into(),
+            interface: "ether1".into(),
+            comment: String::new(),
+        });
+        assert_eq!(method, ModalMethod::Put);
+        assert_eq!(path, "/rest/ip/address");
+
+        let (method, path, body, refresh, _) = modal_to_request(&CrudModal::Identity {
+            name: "  router-1 ".into(),
+        });
+        assert_eq!(method, ModalMethod::Post);
+        assert_eq!(path, "/rest/system/identity");
+        assert_eq!(body["name"], "router-1");
+        assert!(refresh.is_read_only());
+
+        let (method, path, body, refresh, _) = modal_to_request(&CrudModal::DnsSettings {
+            servers: " 1.1.1.1,8.8.8.8 ".into(),
+            allow_remote_requests: true,
+        });
+        assert_eq!(method, ModalMethod::Post);
+        assert_eq!(path, "/rest/ip/dns");
+        assert_eq!(body["servers"], "1.1.1.1,8.8.8.8");
+        assert_eq!(body["allow-remote-requests"], "yes");
+        assert!(refresh.is_read_only());
+
+        let (_, _, body, _, _) = modal_to_request(&CrudModal::DnsSettings {
+            servers: String::new(),
+            allow_remote_requests: false,
+        });
+        assert_eq!(body["allow-remote-requests"], "no");
+    }
+
+    #[test]
+    fn singleton_edit_modal_prefills_and_whitelists() {
+        let identity = menu_item(MenuGroup::System, "Identity");
+        assert!(identity.is_read_only());
+        let rows = vec![json!({ "name": "router-1" })];
+        assert!(matches!(
+            singleton_edit_modal(&identity, &rows),
+            Some(CrudModal::Identity { name }) if name == "router-1"
+        ));
+        // Row not loaded yet: no Edit button, so nothing can be blanked.
+        assert!(singleton_edit_modal(&identity, &[]).is_none());
+
+        let dns = menu_item(MenuGroup::Ip, "DNS Settings");
+        assert!(dns.is_read_only());
+        let rows = vec![json!({
+            "servers": "1.1.1.1,8.8.8.8",
+            "allow-remote-requests": "yes",
+        })];
+        assert!(matches!(
+            singleton_edit_modal(&dns, &rows),
+            Some(CrudModal::DnsSettings {
+                servers,
+                allow_remote_requests: true,
+            }) if servers == "1.1.1.1,8.8.8.8"
+        ));
+
+        // Other read-only tables and writable tables get no Edit dialog.
+        let other = WinKind::generic_read_only("Clock", "/rest/system/clock", &["time"], &["Time"]);
+        assert!(singleton_edit_modal(&other, &rows).is_none());
+        let writable = menu_item(MenuGroup::Ip, "DNS");
+        assert!(!writable.is_read_only());
+        assert!(singleton_edit_modal(&writable, &rows).is_none());
     }
 }

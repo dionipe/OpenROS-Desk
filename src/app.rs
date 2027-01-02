@@ -15,8 +15,8 @@ use crate::store::{DeskStore, SavedRouter};
 use crate::telemetry::{TelemetryHistory, parse_sfp_monitor};
 use crate::theme;
 use crate::windows::{
-    CrudModal, CveFilter, MenuGroup, RouterData, UiScratch, WinAction, WinKind, modal_to_request,
-    render_crud_modal, render_window_body,
+    CrudModal, CveFilter, MenuGroup, ModalMethod, RouterData, UiScratch, WinAction, WinKind,
+    modal_to_request, render_crud_modal, render_window_body,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -511,11 +511,14 @@ impl OpenRosDeskApp {
                 WinAction::SubmitModal(m) => {
                     self.active_modal = None;
                     if let Some(client) = self.client.clone() {
-                        let (path, body, refresh, ok_msg) = modal_to_request(&m);
+                        let (method, path, body, refresh, ok_msg) = modal_to_request(&m);
                         let tx = self.tx.clone();
                         self.busy = true;
                         thread::spawn(move || {
-                            let res = client.post_json(path, &body);
+                            let res = match method {
+                                ModalMethod::Put => client.put_json(path, &body),
+                                ModalMethod::Post => client.post_json(path, &body),
+                            };
                             let _ = tx.send(BgEvent::Action {
                                 ok_msg: ok_msg.into(),
                                 refresh,
