@@ -1254,6 +1254,49 @@ impl MenuGroup {
                         &["RoMON ID", "Cost", "Hops", "Path"],
                     ),
                 ),
+                (
+                    "ASN Address List",
+                    WinKind::generic(
+                        "ASN Address List Jobs",
+                        "/rest/tool/asn-address-list",
+                        &[
+                            ".id",
+                            "list",
+                            "asn",
+                            "source",
+                            "family",
+                            "update-interval",
+                            "disabled",
+                            "comment",
+                            "owner",
+                            "last-status",
+                            "last-source",
+                            "last-fetch-time",
+                            "prefix-count",
+                            "last-error",
+                            "next-update",
+                            "failures",
+                        ],
+                        &[
+                            "ID",
+                            "List",
+                            "ASN",
+                            "Source",
+                            "Family",
+                            "Update Interval",
+                            "Disabled",
+                            "Comment",
+                            "Owner",
+                            "Last Status",
+                            "Last Source",
+                            "Last Fetch",
+                            "Prefixes",
+                            "Last Error",
+                            "Next Update",
+                            "Failures",
+                        ],
+                    ),
+                ),
             ],
         }
     }
@@ -2603,6 +2646,45 @@ mod tests {
             WinKind::Generic { keys, headers, .. } => {
                 assert_eq!(keys.len(), headers.len(), "keys/headers must align");
                 keys.clone()
+            }
+            other => panic!("expected generic table, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn asn_job_menu_shows_status_columns() {
+        let kind = MenuGroup::Tools
+            .items()
+            .into_iter()
+            .find(|(name, _)| *name == "ASN Address List")
+            .map(|(_, kind)| kind)
+            .expect("Tools menu item ASN Address List missing");
+        match kind {
+            WinKind::Generic {
+                endpoint,
+                keys,
+                headers,
+                ..
+            } => {
+                assert_eq!(endpoint, "/rest/tool/asn-address-list");
+                assert_eq!(keys.len(), headers.len(), "keys/headers must align");
+                for key in [
+                    ".id",
+                    "list",
+                    "asn",
+                    "source",
+                    "family",
+                    "update-interval",
+                    "last-status",
+                    "last-source",
+                    "last-fetch-time",
+                    "prefix-count",
+                    "last-error",
+                    "next-update",
+                    "failures",
+                ] {
+                    assert!(keys.contains(&key), "ASN job key {key} missing");
+                }
             }
             other => panic!("expected generic table, got {other:?}"),
         }
