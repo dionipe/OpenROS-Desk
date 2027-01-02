@@ -549,8 +549,86 @@ impl MenuGroup {
                     WinKind::generic(
                         "IP Pool",
                         "/rest/ip/pool",
-                        &[".id", "name", "ranges", "comment"],
-                        &["ID", "Name", "Ranges", "Comment"],
+                        &[
+                            ".id",
+                            "name",
+                            "ranges",
+                            "next-pool",
+                            "used",
+                            "total",
+                            "available",
+                            "conflicts",
+                            "free-ranges",
+                            "comment",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "Ranges",
+                            "Next Pool",
+                            "Used",
+                            "Total",
+                            "Available",
+                            "Conflicts",
+                            "Free Ranges",
+                            "Comment",
+                        ],
+                    ),
+                ),
+                (
+                    "Pool Used",
+                    WinKind::generic_read_only(
+                        "IP Pool Used",
+                        "/rest/ip/pool/used",
+                        &[
+                            ".id",
+                            "pool",
+                            "address",
+                            "service",
+                            "interface",
+                            "user",
+                            "mac-address",
+                            "conflict",
+                            "owner",
+                            "info",
+                        ],
+                        &[
+                            "ID",
+                            "Pool",
+                            "Address",
+                            "Service",
+                            "Interface",
+                            "User",
+                            "MAC Address",
+                            "Conflict",
+                            "Owner",
+                            "Info",
+                        ],
+                    ),
+                ),
+                (
+                    "Pool Inventory",
+                    WinKind::generic_read_only(
+                        "IP Pool Inventory",
+                        "/rest/ip/pool/inventory",
+                        &[
+                            ".id",
+                            "pool",
+                            "total",
+                            "used",
+                            "free",
+                            "conflicts",
+                            "free-ranges",
+                        ],
+                        &[
+                            "ID",
+                            "Pool",
+                            "Total",
+                            "Used",
+                            "Free",
+                            "Conflicts",
+                            "Free Ranges",
+                        ],
                     ),
                 ),
                 ("Routes", WinKind::IpRoutes),
@@ -2516,6 +2594,20 @@ mod tests {
             .unwrap_or_else(|| panic!("menu item {label} not found"))
     }
 
+    fn ip_item(label: &str) -> WinKind {
+        menu_item(MenuGroup::Ip, label)
+    }
+
+    fn generic_keys(kind: &WinKind) -> Vec<&'static str> {
+        match kind {
+            WinKind::Generic { keys, headers, .. } => {
+                assert_eq!(keys.len(), headers.len(), "keys/headers must align");
+                keys.clone()
+            }
+            other => panic!("expected generic table, got {other:?}"),
+        }
+    }
+
     #[test]
     fn generic_tables_are_removable_by_default() {
         let kind = WinKind::generic("ARP List", "/rest/ip/arp", &[".id"], &["ID"]);
@@ -2604,5 +2696,25 @@ mod tests {
     fn connections_and_dns_cache_are_read_only() {
         assert!(menu_item(MenuGroup::Ip, "Connections").is_read_only());
         assert!(menu_item(MenuGroup::Ip, "DNS Cache").is_read_only());
+    }
+
+    #[test]
+    fn pool_inventory_is_read_only_with_free_and_conflicts() {
+        let kind = ip_item("Pool Inventory");
+        assert!(kind.is_read_only());
+        let keys = generic_keys(&kind);
+        for key in ["pool", "total", "used", "free", "conflicts", "free-ranges"] {
+            assert!(keys.contains(&key), "inventory key {key} missing");
+        }
+    }
+
+    #[test]
+    fn pool_used_shows_service_and_interface() {
+        let kind = ip_item("Pool Used");
+        assert!(kind.is_read_only());
+        let keys = generic_keys(&kind);
+        for key in ["service", "interface", "user", "mac-address", "conflict"] {
+            assert!(keys.contains(&key), "pool used key {key} missing");
+        }
     }
 }
