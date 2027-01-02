@@ -546,8 +546,8 @@ impl MenuGroup {
                     WinKind::generic(
                         "IPv6 Address List",
                         "/rest/ipv6/address",
-                        &[".id", "address", "interface", "advertise", "disabled"],
-                        &["ID", "Address", "Interface", "Advertise", "Disabled"],
+                        &[".id", "address", "interface", "disabled", "comment"],
+                        &["ID", "Address", "Interface", "Disabled", "Comment"],
                     ),
                 ),
                 (
@@ -555,8 +555,8 @@ impl MenuGroup {
                     WinKind::generic(
                         "IPv6 Route List",
                         "/rest/ipv6/route",
-                        &[".id", "dst-address", "gateway", "distance", "disabled"],
-                        &["ID", "Dst. Address", "Gateway", "Dist", "Disabled"],
+                        &[".id", "dst-address", "gateway", "distance"],
+                        &["ID", "Dst. Address", "Gateway", "Dist"],
                     ),
                 ),
                 (
@@ -714,6 +714,24 @@ impl MenuGroup {
                         "/rest/ipv6/pool",
                         &[".id", "name", "prefix", "prefix-length", "comment"],
                         &["ID", "Name", "Prefix", "Prefix Length", "Comment"],
+                    ),
+                ),
+                (
+                    "Neighbor",
+                    WinKind::generic_read_only(
+                        "IPv6 Neighbors",
+                        "/rest/ipv6/neighbor",
+                        &["address", "interface", "mac-address", "status"],
+                        &["Address", "Interface", "MAC Address", "Status"],
+                    ),
+                ),
+                (
+                    "Settings",
+                    WinKind::generic_read_only(
+                        "IPv6 Settings",
+                        "/rest/ipv6/settings",
+                        &["forward", "accept-router-advertisements", "disable-ipv6"],
+                        &["Forward", "Accept Router Advertisements", "Disable IPv6"],
                     ),
                 ),
             ],
@@ -2407,5 +2425,13 @@ mod tests {
     fn bgp_session_is_read_only() {
         assert!(menu_item(MenuGroup::Routing, "BGP Session").is_read_only());
         assert!(!menu_item(MenuGroup::Routing, "BGP").is_read_only());
+    }
+
+    #[test]
+    fn ipv6_neighbor_and_settings_are_read_only() {
+        assert!(menu_item(MenuGroup::Ipv6, "Neighbor").is_read_only());
+        assert!(menu_item(MenuGroup::Ipv6, "Settings").is_read_only());
+        assert!(!menu_item(MenuGroup::Ipv6, "Addresses").is_read_only());
+        assert!(!menu_item(MenuGroup::Ipv6, "Routes").is_read_only());
     }
 }
