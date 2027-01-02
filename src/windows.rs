@@ -517,8 +517,51 @@ impl MenuGroup {
                     WinKind::generic(
                         "SNMP Communities",
                         "/rest/snmp/community",
-                        &[".id", "name", "addresses", "security", "read-access"],
-                        &["ID", "Name", "Addresses", "Security", "Read"],
+                        &[
+                            ".id",
+                            "name",
+                            "addresses",
+                            "security",
+                            "read-access",
+                            "write-access",
+                            "disabled",
+                            "comment",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "Addresses",
+                            "Security",
+                            "Read",
+                            "Write",
+                            "Disabled",
+                            "Comment",
+                        ],
+                    ),
+                ),
+                (
+                    "SNMP Settings",
+                    WinKind::generic_read_only(
+                        "SNMP Settings",
+                        "/rest/snmp",
+                        &[
+                            "enabled",
+                            "contact",
+                            "location",
+                            "engine-id",
+                            "trap-target",
+                            "trap-community",
+                            "trap-version",
+                        ],
+                        &[
+                            "Enabled",
+                            "Contact",
+                            "Location",
+                            "Engine ID",
+                            "Trap Target",
+                            "Trap Community",
+                            "Trap Version",
+                        ],
                     ),
                 ),
                 (
@@ -2453,5 +2496,11 @@ mod tests {
             &["ID"],
         );
         assert!(!vlan.is_read_only());
+    }
+
+    #[test]
+    fn snmp_settings_is_read_only_community_is_not() {
+        assert!(menu_item(MenuGroup::Ip, "SNMP Settings").is_read_only());
+        assert!(!menu_item(MenuGroup::Ip, "SNMP").is_read_only());
     }
 }
