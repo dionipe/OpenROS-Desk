@@ -31,6 +31,8 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
+        /// Print-only table (e.g. DNS settings): no Remove button.
+        read_only: bool,
     },
 }
 
@@ -46,7 +48,33 @@ impl WinKind {
             endpoint: endpoint.to_string(),
             keys: keys.to_vec(),
             headers: headers.to_vec(),
+            read_only: false,
         }
+    }
+
+    /// Generic table whose rows cannot be removed (singleton/print-only
+    /// menus such as DNS settings), so no Remove button is shown.
+    pub fn generic_read_only(
+        title: &str,
+        endpoint: &str,
+        keys: &'static [&'static str],
+        headers: &'static [&'static str],
+    ) -> Self {
+        let mut kind = Self::generic(title, endpoint, keys, headers);
+        if let Self::Generic { read_only, .. } = &mut kind {
+            *read_only = true;
+        }
+        kind
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Generic {
+                read_only: true,
+                ..
+            }
+        )
     }
 
     pub fn title(&self) -> String {
@@ -163,6 +191,40 @@ impl MenuGroup {
                         "/rest/ip/dns/static",
                         &[".id", "name", "address", "type", "ttl"],
                         &["ID", "Name", "Address", "Type", "TTL"],
+                    ),
+                ),
+                (
+                    "DNS Settings",
+                    WinKind::generic_read_only(
+                        "DNS Settings",
+                        "/rest/ip/dns",
+                        &["servers", "allow-remote-requests"],
+                        &["Servers", "Allow Remote Requests"],
+                    ),
+                ),
+                (
+                    "DNS Adlist",
+                    WinKind::generic(
+                        "DNS Adlist",
+                        "/rest/ip/dns/adlist",
+                        &[
+                            ".id",
+                            "url",
+                            "file",
+                            "ssl-verify",
+                            "name-count",
+                            "match-count",
+                            "disabled",
+                        ],
+                        &[
+                            "ID",
+                            "URL",
+                            "File",
+                            "SSL Verify",
+                            "Name Count",
+                            "Match Count",
+                            "Disabled",
+                        ],
                     ),
                 ),
                 ("Firewall", WinKind::FirewallFilter),
@@ -656,7 +718,7 @@ pub fn render_window_body(
                 keys,
                 headers,
                 None,
-                Some(endpoint.as_str()),
+                (!kind.is_read_only()).then_some(endpoint.as_str()),
                 scratch,
                 out,
             );
@@ -1635,5 +1697,26 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::SystemUsers,
             "User created.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn menu_item(group: MenuGroup, label: &str) -> WinKind {
+        group
+            .items()
+            .into_iter()
+            .find(|(name, _)| *name == label)
+            .map(|(_, kind)| kind)
+            .unwrap_or_else(|| panic!("menu item {label} not found"))
+    }
+
+    #[test]
+    fn dns_settings_is_read_only_adlist_is_not() {
+        assert!(menu_item(MenuGroup::Ip, "DNS Settings").is_read_only());
+        assert!(!menu_item(MenuGroup::Ip, "DNS Adlist").is_read_only());
+        assert!(!menu_item(MenuGroup::Ip, "DNS").is_read_only());
     }
 }
