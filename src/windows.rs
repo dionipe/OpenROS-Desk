@@ -31,6 +31,8 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
+        /// Print-only table (e.g. SNMP settings): no Remove button.
+        read_only: bool,
     },
 }
 
@@ -46,7 +48,33 @@ impl WinKind {
             endpoint: endpoint.to_string(),
             keys: keys.to_vec(),
             headers: headers.to_vec(),
+            read_only: false,
         }
+    }
+
+    /// Generic table whose rows cannot be removed (singleton/print-only
+    /// menus such as SNMP settings), so no Remove button is shown.
+    pub fn generic_read_only(
+        title: &str,
+        endpoint: &str,
+        keys: &'static [&'static str],
+        headers: &'static [&'static str],
+    ) -> Self {
+        let mut kind = Self::generic(title, endpoint, keys, headers);
+        if let Self::Generic { read_only, .. } = &mut kind {
+            *read_only = true;
+        }
+        kind
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Generic {
+                read_only: true,
+                ..
+            }
+        )
     }
 
     pub fn title(&self) -> String {
@@ -208,8 +236,51 @@ impl MenuGroup {
                     WinKind::generic(
                         "SNMP Communities",
                         "/rest/snmp/community",
-                        &[".id", "name", "addresses", "security", "read-access"],
-                        &["ID", "Name", "Addresses", "Security", "Read"],
+                        &[
+                            ".id",
+                            "name",
+                            "addresses",
+                            "security",
+                            "read-access",
+                            "write-access",
+                            "disabled",
+                            "comment",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "Addresses",
+                            "Security",
+                            "Read",
+                            "Write",
+                            "Disabled",
+                            "Comment",
+                        ],
+                    ),
+                ),
+                (
+                    "SNMP Settings",
+                    WinKind::generic_read_only(
+                        "SNMP Settings",
+                        "/rest/snmp",
+                        &[
+                            "enabled",
+                            "contact",
+                            "location",
+                            "engine-id",
+                            "trap-target",
+                            "trap-community",
+                            "trap-version",
+                        ],
+                        &[
+                            "Enabled",
+                            "Contact",
+                            "Location",
+                            "Engine ID",
+                            "Trap Target",
+                            "Trap Community",
+                            "Trap Version",
+                        ],
                     ),
                 ),
                 (
@@ -656,7 +727,7 @@ pub fn render_window_body(
                 keys,
                 headers,
                 None,
-                Some(endpoint.as_str()),
+                (!kind.is_read_only()).then_some(endpoint.as_str()),
                 scratch,
                 out,
             );
@@ -1635,5 +1706,25 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::SystemUsers,
             "User created.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn menu_item(group: MenuGroup, label: &str) -> WinKind {
+        group
+            .items()
+            .into_iter()
+            .find(|(name, _)| *name == label)
+            .map(|(_, kind)| kind)
+            .unwrap_or_else(|| panic!("menu item {label} not found"))
+    }
+
+    #[test]
+    fn snmp_settings_is_read_only_community_is_not() {
+        assert!(menu_item(MenuGroup::Ip, "SNMP Settings").is_read_only());
+        assert!(!menu_item(MenuGroup::Ip, "SNMP").is_read_only());
     }
 }
