@@ -281,6 +281,15 @@ impl MenuGroup {
                         ],
                     ),
                 ),
+                (
+                    "DNS Cache",
+                    WinKind::generic_read_only(
+                        "DNS Cache",
+                        "/rest/ip/dns/cache",
+                        &[".id", "name", "type", "data", "ttl", "static", "negative"],
+                        &["ID", "Name", "Type", "Data", "TTL", "Static", "Negative"],
+                    ),
+                ),
                 ("Firewall", WinKind::FirewallFilter),
                 (
                     "NAT",
@@ -304,6 +313,21 @@ impl MenuGroup {
                             "Src. Address",
                             "Dst. Address",
                             "Comment",
+                        ],
+                    ),
+                ),
+                (
+                    "Connections",
+                    WinKind::generic_read_only(
+                        "Firewall Connections",
+                        "/rest/ip/firewall/connection",
+                        &["protocol", "src-address", "dst-address", "state", "timeout"],
+                        &[
+                            "Protocol",
+                            "Src. Address",
+                            "Dst. Address",
+                            "State",
+                            "Timeout",
                         ],
                     ),
                 ),
@@ -2574,5 +2598,11 @@ mod tests {
     fn snmp_settings_is_read_only_community_is_not() {
         assert!(menu_item(MenuGroup::Ip, "SNMP Settings").is_read_only());
         assert!(!menu_item(MenuGroup::Ip, "SNMP").is_read_only());
+    }
+
+    #[test]
+    fn connections_and_dns_cache_are_read_only() {
+        assert!(menu_item(MenuGroup::Ip, "Connections").is_read_only());
+        assert!(menu_item(MenuGroup::Ip, "DNS Cache").is_read_only());
     }
 }
