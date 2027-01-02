@@ -328,6 +328,35 @@ impl MenuGroup {
                 ),
             ],
             Self::System => vec![
+                (
+                    "Certificate",
+                    WinKind::generic(
+                        "Certificate",
+                        "/rest/certificate",
+                        &[
+                            ".id",
+                            "name",
+                            "common-name",
+                            "key-size",
+                            "days-valid",
+                            "ca",
+                            "signed",
+                            "trusted",
+                            "fingerprint",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "Common Name",
+                            "Key Size",
+                            "Days Valid",
+                            "CA",
+                            "Signed",
+                            "Trusted",
+                            "Fingerprint",
+                        ],
+                    ),
+                ),
                 ("License (MIT)", WinKind::SystemLicense),
                 (
                     "Logging",
