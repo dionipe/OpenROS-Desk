@@ -27,6 +27,7 @@ pub enum WinKind {
     Log,
     Terminal,
     Ping,
+    Traceroute,
     Security,
     /// Dynamic RouterOS REST table for any menu item in the WinBox 4 tree.
     Generic {
@@ -93,6 +94,7 @@ impl WinKind {
             Self::Log => "Log".into(),
             Self::Terminal => "Terminal".into(),
             Self::Ping => "Ping".into(),
+            Self::Traceroute => "Traceroute".into(),
             Self::Security => "Security CVE/KEV".into(),
             Self::Generic { title, .. } => title.clone(),
         }
@@ -118,7 +120,8 @@ impl WinKind {
             Self::SystemLicense => [510.0, 310.0],
             Self::Log => [700.0, 320.0],
             Self::Terminal => [650.0, 360.0],
-            Self::Ping => [500.0, 300.0],
+            Self::Ping => [560.0, 340.0],
+            Self::Traceroute => [560.0, 340.0],
             Self::Security => [780.0, 500.0],
             Self::Generic { .. } => [640.0, 320.0],
         }
@@ -1322,6 +1325,7 @@ impl MenuGroup {
             ],
             Self::Tools => vec![
                 ("Ping", WinKind::Ping),
+                ("Traceroute", WinKind::Traceroute),
                 (
                     "Netwatch",
                     WinKind::generic(
@@ -1474,7 +1478,17 @@ pub enum WinAction {
     SubmitModal(CrudModal),
     CloseModal,
     RunTerminal(String),
-    RunPing(String),
+    RunPing {
+        target: String,
+        count: u32,
+        size: u32,
+        interface: String,
+    },
+    RunTraceroute {
+        target: String,
+        max_hops: u32,
+        interface: String,
+    },
     RunCveScan,
 }
 
@@ -1506,7 +1520,14 @@ pub struct UiScratch<'a> {
     pub term_input: &'a mut String,
     pub term_history: &'a [(String, String, bool)],
     pub ping_target: &'a mut String,
+    pub ping_count: &'a mut u32,
+    pub ping_size: &'a mut u32,
+    pub ping_interface: &'a mut String,
     pub ping_output: &'a str,
+    pub traceroute_target: &'a mut String,
+    pub traceroute_max_hops: &'a mut u32,
+    pub traceroute_interface: &'a mut String,
+    pub traceroute_output: &'a str,
     pub cve_filter: &'a mut CveFilter,
     pub cve_layer: &'a mut String,
     pub busy: bool,
@@ -1657,7 +1678,8 @@ pub fn render_window_body(
         WinKind::SystemLicense => render_license(ui, data, out),
         WinKind::Log => render_log(ui, data, scratch, out),
         WinKind::Terminal => render_terminal(ui, scratch, out),
-        WinKind::Ping => render_ping(ui, scratch, out),
+        WinKind::Ping => render_ping(ui, data, scratch, out),
+        WinKind::Traceroute => render_traceroute(ui, data, scratch, out),
         WinKind::Security => render_security(ui, data, scratch, out),
         WinKind::Generic {
             endpoint,
@@ -2285,7 +2307,113 @@ fn render_terminal(ui: &mut Ui, scratch: &mut UiScratch<'_>, out: &mut Vec<WinAc
     });
 }
 
-fn render_ping(ui: &mut Ui, scratch: &mut UiScratch<'_>, out: &mut Vec<WinAction>) {
+/// A ping/traceroute target is interpolated into an exec command string,
+/// so only accept a plain IP address or host name: no whitespace, `=`,
+/// quotes, or other shell/RouterOS metacharacters, and never a leading
+/// `-` (which the ping/traceroute binary would read as an option).
+pub fn valid_tool_target(target: &str) -> bool {
+    let target = target.trim();
+    !target.is_empty()
+        && target.len() <= 253
+        && target
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && target
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'))
+}
+
+/// Interface names come from the overview dropdown, never free text, but
+/// validate again before interpolation for the same reason as the target.
+fn valid_interface_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/'))
+}
+
+/// Build the exec command for ping. The engine clamps count to 1..=20
+/// and size to 16..=1472; clamp here too so the UI and server agree.
+/// Returns `None` for an invalid target or interface name.
+pub fn ping_command(target: &str, count: u32, size: u32, interface: &str) -> Option<String> {
+    if !valid_tool_target(target) {
+        return None;
+    }
+    let mut cmd = format!(
+        "/tool ping count={} size={}",
+        count.clamp(1, 20),
+        size.clamp(16, 1472)
+    );
+    let interface = interface.trim();
+    if !interface.is_empty() {
+        if !valid_interface_name(interface) {
+            return None;
+        }
+        cmd.push_str(&format!(" interface={interface}"));
+    }
+    cmd.push_str(&format!(" address={}", target.trim()));
+    Some(cmd)
+}
+
+/// Build the exec command for traceroute. The engine clamps max-hops to
+/// 1..=30. Returns `None` for an invalid target or interface name.
+pub fn traceroute_command(target: &str, max_hops: u32, interface: &str) -> Option<String> {
+    if !valid_tool_target(target) {
+        return None;
+    }
+    let mut cmd = format!("/tool traceroute max-hops={}", max_hops.clamp(1, 30));
+    let interface = interface.trim();
+    if !interface.is_empty() {
+        if !valid_interface_name(interface) {
+            return None;
+        }
+        cmd.push_str(&format!(" interface={interface}"));
+    }
+    cmd.push_str(&format!(" address={}", target.trim()));
+    Some(cmd)
+}
+
+fn interface_names(data: &RouterData) -> Vec<String> {
+    data.overview
+        .as_ref()
+        .and_then(|v| v.get("interfaces"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|i| i.get("name").and_then(Value::as_str).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn interface_picker(ui: &mut Ui, id: &str, data: &RouterData, selected: &mut String) {
+    ui.label("Interface:");
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(if selected.is_empty() {
+            "(default)"
+        } else {
+            selected.as_str()
+        })
+        .show_ui(ui, |ui| {
+            ui.selectable_value(selected, String::new(), "(default)");
+            for name in interface_names(data) {
+                ui.selectable_value(selected, name.clone(), name);
+            }
+        });
+}
+
+fn render_ping(
+    ui: &mut Ui,
+    data: &RouterData,
+    scratch: &mut UiScratch<'_>,
+    out: &mut Vec<WinAction>,
+) {
     ui.horizontal(|ui| {
         ui.label("Ping To:");
         ui.add(
@@ -2293,20 +2421,83 @@ fn render_ping(ui: &mut Ui, scratch: &mut UiScratch<'_>, out: &mut Vec<WinAction
                 .hint_text("1.1.1.1")
                 .desired_width(180.0),
         );
+        ui.label("Count:");
+        ui.add(egui::DragValue::new(scratch.ping_count).range(1..=20));
+        ui.label("Size:");
+        ui.add(egui::DragValue::new(scratch.ping_size).range(16..=1472));
+    });
+    ui.horizontal(|ui| {
+        interface_picker(ui, "wb_ping_interface", data, scratch.ping_interface);
+        let valid = valid_tool_target(scratch.ping_target);
         if ui
-            .add_enabled(!scratch.busy, egui::Button::new("Start (4x)"))
+            .add_enabled(!scratch.busy && valid, egui::Button::new("Start"))
             .clicked()
-            && !scratch.ping_target.trim().is_empty()
         {
-            out.push(WinAction::RunPing(scratch.ping_target.trim().to_string()));
+            out.push(WinAction::RunPing {
+                target: scratch.ping_target.trim().to_string(),
+                count: *scratch.ping_count,
+                size: *scratch.ping_size,
+                interface: scratch.ping_interface.clone(),
+            });
+        }
+        if !scratch.ping_target.trim().is_empty() && !valid {
+            ui.colored_label(theme::ERR_RED, "Target harus IP/host tanpa spasi.");
         }
     });
     ui.separator();
     egui::ScrollArea::vertical().show(ui, |ui| {
         if scratch.ping_output.is_empty() {
-            ui.colored_label(theme::MUTED, "Masukkan IP/host lalu klik Start (4x).");
+            ui.colored_label(theme::MUTED, "Masukkan IP/host lalu klik Start.");
         } else {
             ui.monospace(scratch.ping_output);
+        }
+    });
+}
+
+fn render_traceroute(
+    ui: &mut Ui,
+    data: &RouterData,
+    scratch: &mut UiScratch<'_>,
+    out: &mut Vec<WinAction>,
+) {
+    ui.horizontal(|ui| {
+        ui.label("Traceroute To:");
+        ui.add(
+            egui::TextEdit::singleline(scratch.traceroute_target)
+                .hint_text("1.1.1.1")
+                .desired_width(180.0),
+        );
+        ui.label("Max Hops:");
+        ui.add(egui::DragValue::new(scratch.traceroute_max_hops).range(1..=30));
+    });
+    ui.horizontal(|ui| {
+        interface_picker(
+            ui,
+            "wb_traceroute_interface",
+            data,
+            scratch.traceroute_interface,
+        );
+        let valid = valid_tool_target(scratch.traceroute_target);
+        if ui
+            .add_enabled(!scratch.busy && valid, egui::Button::new("Start"))
+            .clicked()
+        {
+            out.push(WinAction::RunTraceroute {
+                target: scratch.traceroute_target.trim().to_string(),
+                max_hops: *scratch.traceroute_max_hops,
+                interface: scratch.traceroute_interface.clone(),
+            });
+        }
+        if !scratch.traceroute_target.trim().is_empty() && !valid {
+            ui.colored_label(theme::ERR_RED, "Target harus IP/host tanpa spasi.");
+        }
+    });
+    ui.separator();
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        if scratch.traceroute_output.is_empty() {
+            ui.colored_label(theme::MUTED, "Masukkan IP/host lalu klik Start.");
+        } else {
+            ui.monospace(scratch.traceroute_output);
         }
     });
 }
@@ -2939,5 +3130,60 @@ mod tests {
         for key in ["service", "interface", "user", "mac-address", "conflict"] {
             assert!(keys.contains(&key), "pool used key {key} missing");
         }
+    }
+
+    #[test]
+    fn ping_command_includes_options() {
+        assert_eq!(
+            ping_command("1.1.1.1", 4, 56, "").as_deref(),
+            Some("/tool ping count=4 size=56 address=1.1.1.1")
+        );
+        assert_eq!(
+            ping_command("example.com", 10, 512, "ether1").as_deref(),
+            Some("/tool ping count=10 size=512 interface=ether1 address=example.com")
+        );
+    }
+
+    #[test]
+    fn ping_command_clamps_to_engine_ranges() {
+        assert_eq!(
+            ping_command("1.1.1.1", 99, 9000, "").as_deref(),
+            Some("/tool ping count=20 size=1472 address=1.1.1.1")
+        );
+        assert_eq!(
+            ping_command("1.1.1.1", 0, 1, "").as_deref(),
+            Some("/tool ping count=1 size=16 address=1.1.1.1")
+        );
+    }
+
+    #[test]
+    fn traceroute_command_includes_options_and_clamps() {
+        assert_eq!(
+            traceroute_command("1.1.1.1", 15, "").as_deref(),
+            Some("/tool traceroute max-hops=15 address=1.1.1.1")
+        );
+        assert_eq!(
+            traceroute_command("2001:db8::1", 99, "ether2").as_deref(),
+            Some("/tool traceroute max-hops=30 interface=ether2 address=2001:db8::1")
+        );
+    }
+
+    #[test]
+    fn tool_targets_reject_command_injection() {
+        for bad in [
+            "",
+            "1.1.1.1 count=99",
+            "1.1.1.1; /system reboot",
+            "-c",
+            "a=b",
+            "host/name",
+            "\"quoted\"",
+        ] {
+            assert!(!valid_tool_target(bad), "{bad:?} must be rejected");
+            assert_eq!(ping_command(bad, 4, 56, ""), None);
+            assert_eq!(traceroute_command(bad, 15, ""), None);
+        }
+        assert_eq!(ping_command("1.1.1.1", 4, 56, "ether1 count=99"), None);
+        assert_eq!(traceroute_command("1.1.1.1", 15, "-i"), None);
     }
 }
