@@ -33,7 +33,7 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
-        /// Print-only table (e.g. Neighbors, RoMON): no Remove button.
+        /// Print-only table (e.g. Neighbors, RoMON, DNS settings): no Remove button.
         read_only: bool,
     },
 }
@@ -54,8 +54,8 @@ impl WinKind {
         }
     }
 
-    /// Generic table whose rows cannot be removed (discovery/print-only
-    /// menus such as Neighbors and RoMON), so no Remove button is shown.
+    /// Generic table whose rows cannot be removed (discovery/singleton/print-only
+    /// menus), so no Remove button is shown.
     pub fn generic_read_only(
         title: &str,
         endpoint: &str,
@@ -227,6 +227,40 @@ impl MenuGroup {
                         "/rest/ip/dns/static",
                         &[".id", "name", "address", "type", "ttl"],
                         &["ID", "Name", "Address", "Type", "TTL"],
+                    ),
+                ),
+                (
+                    "DNS Settings",
+                    WinKind::generic_read_only(
+                        "DNS Settings",
+                        "/rest/ip/dns",
+                        &["servers", "allow-remote-requests"],
+                        &["Servers", "Allow Remote Requests"],
+                    ),
+                ),
+                (
+                    "DNS Adlist",
+                    WinKind::generic(
+                        "DNS Adlist",
+                        "/rest/ip/dns/adlist",
+                        &[
+                            ".id",
+                            "url",
+                            "file",
+                            "ssl-verify",
+                            "name-count",
+                            "match-count",
+                            "disabled",
+                        ],
+                        &[
+                            "ID",
+                            "URL",
+                            "File",
+                            "SSL Verify",
+                            "Name Count",
+                            "Match Count",
+                            "Disabled",
+                        ],
                     ),
                 ),
                 ("Firewall", WinKind::FirewallFilter),
@@ -2031,7 +2065,6 @@ mod tests {
         assert_eq!(body["group"], "read");
         assert!(matches!(refresh, WinKind::SystemUsers));
     }
-
     fn menu_item(group: MenuGroup, label: &str) -> WinKind {
         group
             .items()
@@ -2059,5 +2092,12 @@ mod tests {
         assert!(kind.is_read_only());
         assert!(menu_item(MenuGroup::Ip, "Neighbors").is_read_only());
         assert!(menu_item(MenuGroup::Tools, "RoMON").is_read_only());
+    }
+
+    #[test]
+    fn dns_settings_is_read_only_adlist_is_not() {
+        assert!(menu_item(MenuGroup::Ip, "DNS Settings").is_read_only());
+        assert!(!menu_item(MenuGroup::Ip, "DNS Adlist").is_read_only());
+        assert!(!menu_item(MenuGroup::Ip, "DNS").is_read_only());
     }
 }
