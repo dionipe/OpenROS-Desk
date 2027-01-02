@@ -31,6 +31,8 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
+        /// Print-only table: no Remove button.
+        read_only: bool,
     },
 }
 
@@ -46,7 +48,67 @@ impl WinKind {
             endpoint: endpoint.to_string(),
             keys: keys.to_vec(),
             headers: headers.to_vec(),
+            read_only: false,
         }
+    }
+
+    /// Generic table whose rows cannot be removed (singleton menus
+    /// such as the IP settings), so no Remove button is shown.
+    pub fn generic_read_only(
+        title: &str,
+        endpoint: &str,
+        keys: &'static [&'static str],
+        headers: &'static [&'static str],
+    ) -> Self {
+        let mut kind = Self::generic(title, endpoint, keys, headers);
+        if let Self::Generic { read_only, .. } = &mut kind {
+            *read_only = true;
+        }
+        kind
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Generic {
+                read_only: true,
+                ..
+            }
+        )
+    }
+
+    /// IPv4 kernel settings (`ip/settings`): a singleton the server
+    /// only prints and sets, shown read-only.
+    pub fn ip_settings() -> Self {
+        Self::generic_read_only(
+            "IP Settings",
+            "/rest/ip/settings",
+            &[
+                "ip-forward",
+                "send-redirects",
+                "accept-redirects",
+                "rp-filter",
+                "tcp-syncookies",
+            ],
+            &[
+                "IP Forward",
+                "Send Redirects",
+                "Accept Redirects",
+                "RP Filter",
+                "TCP Syncookies",
+            ],
+        )
+    }
+
+    /// Neighbor discovery settings (`ip/neighbor/discovery-settings`):
+    /// a singleton shown read-only.
+    pub fn discovery_settings() -> Self {
+        Self::generic_read_only(
+            "Discovery Settings",
+            "/rest/ip/neighbor/discovery-settings",
+            &["discover-interface-list", "protocol"],
+            &["Discover Interface List", "Protocol"],
+        )
     }
 
     pub fn title(&self) -> String {
@@ -230,6 +292,8 @@ impl MenuGroup {
                         &["ID", "Name", "Interfaces", "Comment"],
                     ),
                 ),
+                ("Settings", WinKind::ip_settings()),
+                ("Discovery Settings", WinKind::discovery_settings()),
             ],
             Self::Ipv6 => vec![
                 (
@@ -656,7 +720,7 @@ pub fn render_window_body(
                 keys,
                 headers,
                 None,
-                Some(endpoint.as_str()),
+                (!kind.is_read_only()).then_some(endpoint.as_str()),
                 scratch,
                 out,
             );
@@ -1635,5 +1699,45 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::SystemUsers,
             "User created.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ip_settings_menus_are_read_only() {
+        let menus = [
+            (WinKind::ip_settings(), "/rest/ip/settings"),
+            (
+                WinKind::discovery_settings(),
+                "/rest/ip/neighbor/discovery-settings",
+            ),
+        ];
+        for (kind, expected_endpoint) in menus {
+            assert!(
+                kind.is_read_only(),
+                "{expected_endpoint} should be read-only"
+            );
+            let WinKind::Generic {
+                endpoint,
+                keys,
+                headers,
+                ..
+            } = &kind
+            else {
+                panic!("IP settings menu should be a generic table");
+            };
+            assert_eq!(endpoint, expected_endpoint);
+            assert_eq!(keys.len(), headers.len());
+            assert!(!keys.contains(&".id"));
+        }
+        assert!(WinKind::ip_settings().title() == "IP Settings");
+        let WinKind::Generic { keys, .. } = WinKind::ip_settings() else {
+            panic!("IP settings menu should be a generic table");
+        };
+        assert!(keys.contains(&"ip-forward"));
+        assert!(keys.contains(&"tcp-syncookies"));
     }
 }
