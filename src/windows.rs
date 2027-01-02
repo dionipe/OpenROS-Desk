@@ -31,6 +31,8 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
+        /// Print-only table: no Remove button.
+        read_only: bool,
     },
 }
 
@@ -46,7 +48,34 @@ impl WinKind {
             endpoint: endpoint.to_string(),
             keys: keys.to_vec(),
             headers: headers.to_vec(),
+            read_only: false,
         }
+    }
+
+    /// Generic table whose rows cannot be removed (live or singleton
+    /// print-only menus such as IPv6 Neighbor and IPv6 Settings), so
+    /// no Remove button is shown.
+    pub fn generic_read_only(
+        title: &str,
+        endpoint: &str,
+        keys: &'static [&'static str],
+        headers: &'static [&'static str],
+    ) -> Self {
+        let mut kind = Self::generic(title, endpoint, keys, headers);
+        if let Self::Generic { read_only, .. } = &mut kind {
+            *read_only = true;
+        }
+        kind
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Generic {
+                read_only: true,
+                ..
+            }
+        )
     }
 
     pub fn title(&self) -> String {
@@ -237,8 +266,8 @@ impl MenuGroup {
                     WinKind::generic(
                         "IPv6 Address List",
                         "/rest/ipv6/address",
-                        &[".id", "address", "interface", "advertise", "disabled"],
-                        &["ID", "Address", "Interface", "Advertise", "Disabled"],
+                        &[".id", "address", "interface", "disabled", "comment"],
+                        &["ID", "Address", "Interface", "Disabled", "Comment"],
                     ),
                 ),
                 (
@@ -246,8 +275,8 @@ impl MenuGroup {
                     WinKind::generic(
                         "IPv6 Route List",
                         "/rest/ipv6/route",
-                        &[".id", "dst-address", "gateway", "distance", "disabled"],
-                        &["ID", "Dst. Address", "Gateway", "Dist", "Disabled"],
+                        &[".id", "dst-address", "gateway", "distance"],
+                        &["ID", "Dst. Address", "Gateway", "Dist"],
                     ),
                 ),
                 (
@@ -266,6 +295,24 @@ impl MenuGroup {
                         "/rest/ipv6/nd",
                         &[".id", "interface", "ra-interval", "disabled"],
                         &["ID", "Interface", "RA Interval", "Disabled"],
+                    ),
+                ),
+                (
+                    "Neighbor",
+                    WinKind::generic_read_only(
+                        "IPv6 Neighbors",
+                        "/rest/ipv6/neighbor",
+                        &["address", "interface", "mac-address", "status"],
+                        &["Address", "Interface", "MAC Address", "Status"],
+                    ),
+                ),
+                (
+                    "Settings",
+                    WinKind::generic_read_only(
+                        "IPv6 Settings",
+                        "/rest/ipv6/settings",
+                        &["forward", "accept-router-advertisements", "disable-ipv6"],
+                        &["Forward", "Accept Router Advertisements", "Disable IPv6"],
                     ),
                 ),
             ],
@@ -656,7 +703,7 @@ pub fn render_window_body(
                 keys,
                 headers,
                 None,
-                Some(endpoint.as_str()),
+                (!kind.is_read_only()).then_some(endpoint.as_str()),
                 scratch,
                 out,
             );
@@ -1635,5 +1682,27 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::SystemUsers,
             "User created.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn menu_item(group: MenuGroup, label: &str) -> WinKind {
+        group
+            .items()
+            .into_iter()
+            .find(|(name, _)| *name == label)
+            .map(|(_, kind)| kind)
+            .unwrap_or_else(|| panic!("menu item {label} not found"))
+    }
+
+    #[test]
+    fn ipv6_neighbor_and_settings_are_read_only() {
+        assert!(menu_item(MenuGroup::Ipv6, "Neighbor").is_read_only());
+        assert!(menu_item(MenuGroup::Ipv6, "Settings").is_read_only());
+        assert!(!menu_item(MenuGroup::Ipv6, "Addresses").is_read_only());
+        assert!(!menu_item(MenuGroup::Ipv6, "Routes").is_read_only());
     }
 }
