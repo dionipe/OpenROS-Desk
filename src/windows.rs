@@ -647,6 +647,33 @@ impl MenuGroup {
                     ),
                 ),
                 (
+                    "Traffic Monitor",
+                    WinKind::generic(
+                        "Traffic Monitor",
+                        "/rest/tool/traffic-monitor",
+                        &[
+                            ".id",
+                            "name",
+                            "interface",
+                            "traffic",
+                            "threshold",
+                            "trigger",
+                            "on-event",
+                            "disabled",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "Interface",
+                            "Traffic",
+                            "Threshold",
+                            "Trigger",
+                            "On Event",
+                            "Disabled",
+                        ],
+                    ),
+                ),
+                (
                     "RoMON",
                     WinKind::generic_read_only(
                         "RoMON Neighbors",
