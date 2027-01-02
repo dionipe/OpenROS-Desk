@@ -148,6 +148,10 @@ impl RouterClient {
         self.request_json("POST", path, Some(body))
     }
 
+    pub fn put_json(&self, path: &str, body: &Value) -> Result<Value, RequestError> {
+        self.request_json("PUT", path, Some(body))
+    }
+
     pub fn delete(&self, path: &str) -> Result<Value, RequestError> {
         self.request_json("DELETE", path, None)
     }
