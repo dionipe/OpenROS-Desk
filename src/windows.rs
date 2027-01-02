@@ -609,6 +609,33 @@ impl MenuGroup {
                     ),
                 ),
                 (
+                    "BGP Session",
+                    WinKind::generic_read_only(
+                        "BGP Sessions",
+                        "/rest/routing/bgp/session",
+                        &[
+                            ".id",
+                            "name",
+                            "remote.address",
+                            "remote.as",
+                            "local.as",
+                            "state",
+                            "uptime",
+                            "prefix-count",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "Remote Address",
+                            "Remote AS",
+                            "Local AS",
+                            "State",
+                            "Uptime",
+                            "Prefixes",
+                        ],
+                    ),
+                ),
+                (
                     "OSPF",
                     WinKind::generic(
                         "OSPF Instances",
@@ -2235,5 +2262,11 @@ mod tests {
         assert!(menu_item(MenuGroup::Routing, "OSPF Neighbor").is_read_only());
         assert!(!menu_item(MenuGroup::Routing, "OSPF Area").is_read_only());
         assert!(!menu_item(MenuGroup::Routing, "OSPF Interface Template").is_read_only());
+    }
+
+    #[test]
+    fn bgp_session_is_read_only() {
+        assert!(menu_item(MenuGroup::Routing, "BGP Session").is_read_only());
+        assert!(!menu_item(MenuGroup::Routing, "BGP").is_read_only());
     }
 }
