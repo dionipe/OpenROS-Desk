@@ -1337,6 +1337,16 @@ impl OpenRosDeskApp {
                     group(ui, MenuGroup::Tools);
                     leaf(
                         ui,
+                        "VETH",
+                        WinKind::generic(
+                            "VETH Interfaces",
+                            "/rest/interface/veth",
+                            &[".id", "name", "disabled", "comment"],
+                            &["ID", "Name", "Disabled", "Comment"],
+                        ),
+                    );
+                    leaf(
+                        ui,
                         "Container",
                         WinKind::generic(
                             "Containers",
