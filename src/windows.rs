@@ -24,6 +24,7 @@ pub enum WinKind {
     Log,
     Terminal,
     Ping,
+    Backup,
     Security,
     /// Dynamic RouterOS REST table for any menu item in the WinBox 4 tree.
     Generic {
@@ -62,6 +63,7 @@ impl WinKind {
             Self::Log => "Log".into(),
             Self::Terminal => "Terminal".into(),
             Self::Ping => "Ping".into(),
+            Self::Backup => "Backup".into(),
             Self::Security => "Security CVE/KEV".into(),
             Self::Generic { title, .. } => title.clone(),
         }
@@ -88,6 +90,7 @@ impl WinKind {
             Self::Log => [700.0, 320.0],
             Self::Terminal => [650.0, 360.0],
             Self::Ping => [500.0, 300.0],
+            Self::Backup => [560.0, 440.0],
             Self::Security => [780.0, 500.0],
             Self::Generic { .. } => [640.0, 320.0],
         }
@@ -328,6 +331,7 @@ impl MenuGroup {
                 ),
             ],
             Self::System => vec![
+                ("Backup", WinKind::Backup),
                 ("License (MIT)", WinKind::SystemLicense),
                 (
                     "Logging",
@@ -441,6 +445,108 @@ impl CrudModal {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackupOp {
+    Save,
+    Verify,
+    Load,
+}
+
+impl BackupOp {
+    pub fn verb(self) -> &'static str {
+        match self {
+            Self::Save => "save",
+            Self::Verify => "verify",
+            Self::Load => "load",
+        }
+    }
+}
+
+/// One backup request from the Backup window. Deliberately not `Debug`:
+/// it carries the backup password, which must never end up in a log line
+/// or on screen. Only the file name is ever shown back to the user.
+pub struct BackupRequest {
+    pub op: BackupOp,
+    pub name: String,
+    pub password: String,
+}
+
+/// State of the Backup window. The password lives here only until the
+/// request is dispatched, then the app clears it; it is never stored.
+#[derive(Default)]
+pub struct BackupState {
+    pub name: String,
+    pub password: String,
+    pub selected: String,
+    pub confirm_text: String,
+    pub confirming_load: bool,
+    pub output: String,
+}
+
+/// Normalize a user-typed backup name to the file name the router will
+/// use, or `None` when the name is not acceptable. The server appends
+/// `.backup` itself and joins the name onto its files directory without
+/// sanitizing it, so Desk only accepts a flat file name: ASCII letters,
+/// digits, `.`, `-` and `_`, no leading dot or dash, no `..`, at most
+/// 64 characters before the extension.
+pub fn backup_file_name(input: &str) -> Option<String> {
+    let base = input.trim().strip_suffix(".backup").unwrap_or(input.trim());
+    if base.is_empty()
+        || base.len() > 64
+        || base.starts_with(['.', '-'])
+        || base.ends_with('.')
+        || base.contains("..")
+        || !base
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return None;
+    }
+    Some(format!("{base}.backup"))
+}
+
+/// Build the `/system backup …` command for `POST /rest/exec`, the only
+/// route that reaches the save/verify/load verbs. Returns `None` for an
+/// invalid file name or a password containing control characters. The
+/// password is quoted with `\` and `"` escaped, which the server
+/// tokenizer reads back exactly; an empty password is omitted so the
+/// server uses its device key. The returned command contains the
+/// password: callers must send it, never display or log it.
+pub fn backup_command(op: BackupOp, name: &str, password: &str) -> Option<String> {
+    let file = backup_file_name(name)?;
+    if password.len() > 256 || password.chars().any(char::is_control) {
+        return None;
+    }
+    let mut cmd = format!("/system backup {} name={file}", op.verb());
+    if !password.is_empty() {
+        let escaped = password.replace('\\', "\\\\").replace('"', "\\\"");
+        cmd.push_str(&format!(" password=\"{escaped}\""));
+    }
+    Some(cmd)
+}
+
+/// The `.backup` entries from a `/rest/file` listing, as (name, size).
+/// Names the strict validator would reject are left out, so Verify and
+/// Load can only ever target a flat backup file name.
+pub fn backup_files(rows: &[Value]) -> Vec<(String, String)> {
+    rows.iter()
+        .filter_map(|row| {
+            let name = json_str(row, "name");
+            if json_str(row, "type") != "backup" && !name.ends_with(".backup") {
+                return None;
+            }
+            let file = backup_file_name(&name)?;
+            (file == name).then(|| (name, json_str(row, "size")))
+        })
+        .collect()
+}
+
+/// Load is armed only when the user typed the selected file name back
+/// exactly; anything else (including an empty selection) stays disarmed.
+pub fn load_confirmed(selected: &str, typed: &str) -> bool {
+    !selected.is_empty() && typed.trim() == selected
+}
+
 pub enum WinAction {
     Refresh(WinKind),
     OpenSfp(String),
@@ -454,6 +560,7 @@ pub enum WinAction {
     CloseModal,
     RunTerminal(String),
     RunPing(String),
+    RunBackup(BackupRequest),
     RunCveScan,
 }
 
@@ -468,6 +575,7 @@ pub struct RouterData {
     pub logs: Vec<Value>,
     pub security: Option<Value>,
     pub generic_tables: BTreeMap<String, Vec<Value>>,
+    pub backup_files: Vec<Value>,
     pub sfp_map: BTreeMap<String, (BTreeMap<String, String>, String)>,
 }
 
@@ -486,6 +594,7 @@ pub struct UiScratch<'a> {
     pub term_history: &'a [(String, String, bool)],
     pub ping_target: &'a mut String,
     pub ping_output: &'a str,
+    pub backup: &'a mut BackupState,
     pub cve_filter: &'a mut CveFilter,
     pub cve_layer: &'a mut String,
     pub busy: bool,
@@ -637,6 +746,7 @@ pub fn render_window_body(
         WinKind::Log => render_log(ui, data, scratch, out),
         WinKind::Terminal => render_terminal(ui, scratch, out),
         WinKind::Ping => render_ping(ui, scratch, out),
+        WinKind::Backup => render_backup(ui, data, scratch, out),
         WinKind::Security => render_security(ui, data, scratch, out),
         WinKind::Generic {
             endpoint,
@@ -1229,6 +1339,171 @@ fn render_ping(ui: &mut Ui, scratch: &mut UiScratch<'_>, out: &mut Vec<WinAction
     });
 }
 
+fn render_backup(
+    ui: &mut Ui,
+    data: &RouterData,
+    scratch: &mut UiScratch<'_>,
+    out: &mut Vec<WinAction>,
+) {
+    winbox_toolbar(ui, &WinKind::Backup, None, None, None, None, out);
+    let files = backup_files(&data.backup_files);
+    let state = &mut *scratch.backup;
+
+    ui.label(RichText::new("Save backup").strong());
+    egui::Grid::new("wb_backup_grid")
+        .num_columns(2)
+        .spacing([10.0, 5.0])
+        .show(ui, |ui| {
+            ui.label("Name:");
+            ui.add(
+                egui::TextEdit::singleline(&mut state.name)
+                    .hint_text("backup-name")
+                    .desired_width(220.0),
+            );
+            ui.end_row();
+            ui.label("Password:");
+            ui.add(
+                egui::TextEdit::singleline(&mut state.password)
+                    .password(true)
+                    .hint_text("optional")
+                    .desired_width(220.0),
+            );
+            ui.end_row();
+        });
+    ui.colored_label(
+        theme::MUTED,
+        "Without a password the backup can only be restored on this \
+         device. With a password it can be restored on another device. \
+         The same password field is used for Verify and Load below.",
+    );
+    let save_file = backup_file_name(&state.name);
+    if !state.name.trim().is_empty() && save_file.is_none() {
+        ui.colored_label(
+            theme::ERR_RED,
+            "Use letters, digits, '.', '-' or '_' only, without a path.",
+        );
+    }
+    if let Some(file) = &save_file
+        && files.iter().any(|(name, _)| name == file)
+    {
+        ui.colored_label(
+            theme::ORANGE,
+            format!("{file} already exists and will be overwritten."),
+        );
+    }
+    if ui
+        .add_enabled(
+            !scratch.busy && save_file.is_some(),
+            egui::Button::new("Save"),
+        )
+        .clicked()
+        && let Some(file) = save_file
+    {
+        out.push(WinAction::RunBackup(BackupRequest {
+            op: BackupOp::Save,
+            name: file,
+            password: state.password.clone(),
+        }));
+    }
+
+    ui.separator();
+    ui.label(RichText::new("Backup files on the router").strong());
+    if files.is_empty() {
+        ui.colored_label(
+            theme::MUTED,
+            "No .backup files found. Save one above, then refresh.",
+        );
+    } else {
+        egui::ScrollArea::vertical()
+            .max_height(130.0)
+            .show(ui, |ui| {
+                for (name, size) in &files {
+                    let label = if size.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{name}  ({size} bytes)")
+                    };
+                    if ui
+                        .selectable_label(state.selected == *name, label)
+                        .clicked()
+                    {
+                        state.selected = name.clone();
+                        state.confirming_load = false;
+                        state.confirm_text.clear();
+                    }
+                }
+            });
+    }
+    let selected_ok = files.iter().any(|(name, _)| name == &state.selected);
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(!scratch.busy && selected_ok, egui::Button::new("Verify"))
+            .clicked()
+        {
+            out.push(WinAction::RunBackup(BackupRequest {
+                op: BackupOp::Verify,
+                name: state.selected.clone(),
+                password: state.password.clone(),
+            }));
+        }
+        if ui
+            .add_enabled(!scratch.busy && selected_ok, egui::Button::new("Load…"))
+            .clicked()
+        {
+            state.confirming_load = true;
+            state.confirm_text.clear();
+        }
+    });
+
+    if state.confirming_load && selected_ok {
+        ui.separator();
+        ui.colored_label(
+            theme::ERR_RED,
+            format!(
+                "Loading {} replaces the entire current configuration \
+                 and cannot be undone. Save a backup of the current \
+                 configuration first if you may need it back.",
+                state.selected
+            ),
+        );
+        ui.horizontal(|ui| {
+            ui.label("Type the file name to confirm:");
+            ui.add(egui::TextEdit::singleline(&mut state.confirm_text).desired_width(220.0));
+        });
+        ui.horizontal(|ui| {
+            if ui.button("Cancel").clicked() {
+                state.confirming_load = false;
+                state.confirm_text.clear();
+            }
+            let armed = load_confirmed(&state.selected, &state.confirm_text);
+            if ui
+                .add_enabled(
+                    !scratch.busy && armed,
+                    egui::Button::new(RichText::new("Load backup").color(theme::ERR_RED).strong()),
+                )
+                .clicked()
+            {
+                out.push(WinAction::RunBackup(BackupRequest {
+                    op: BackupOp::Load,
+                    name: state.selected.clone(),
+                    password: state.password.clone(),
+                }));
+                state.confirming_load = false;
+                state.confirm_text.clear();
+            }
+        });
+    }
+
+    if !state.output.is_empty() {
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .max_height(90.0)
+            .show(ui, |ui| {
+                ui.monospace(&state.output);
+            });
+    }
+}
+
 fn render_license(ui: &mut Ui, data: &RouterData, out: &mut Vec<WinAction>) {
     winbox_toolbar(ui, &WinKind::SystemLicense, None, None, None, None, out);
     let Some(lic) = &data.license else {
@@ -1635,5 +1910,89 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::SystemUsers,
             "User created.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_name_is_normalized_and_strict() {
+        assert_eq!(
+            backup_file_name("before-upgrade").as_deref(),
+            Some("before-upgrade.backup")
+        );
+        assert_eq!(
+            backup_file_name("  daily_2027.01.02.backup ").as_deref(),
+            Some("daily_2027.01.02.backup")
+        );
+        for bad in [
+            "",
+            ".hidden",
+            "-flag",
+            "a/b",
+            "a\\b",
+            "../etc/passwd",
+            "a..b",
+            "name with space",
+            "name;reboot",
+            "name=x",
+            ".backup",
+            "trailing.",
+        ] {
+            assert_eq!(backup_file_name(bad), None, "{bad}");
+        }
+        assert_eq!(backup_file_name(&"a".repeat(65)), None);
+    }
+
+    #[test]
+    fn backup_command_matches_server_verbs() {
+        assert_eq!(
+            backup_command(BackupOp::Save, "snap1", "").as_deref(),
+            Some("/system backup save name=snap1.backup")
+        );
+        assert_eq!(
+            backup_command(BackupOp::Verify, "snap1.backup", "").as_deref(),
+            Some("/system backup verify name=snap1.backup")
+        );
+        assert_eq!(
+            backup_command(BackupOp::Load, "snap1.backup", "secret").as_deref(),
+            Some("/system backup load name=snap1.backup password=\"secret\"")
+        );
+        // Quotes, backslashes and spaces stay inside the quoted value the
+        // server tokenizer reads back; control characters are refused.
+        assert_eq!(
+            backup_command(BackupOp::Save, "snap1", "a b\"c\\d").as_deref(),
+            Some("/system backup save name=snap1.backup password=\"a b\\\"c\\\\d\"")
+        );
+        assert_eq!(backup_command(BackupOp::Save, "snap1", "a\nb"), None);
+        assert_eq!(backup_command(BackupOp::Load, "../snap1", ""), None);
+    }
+
+    #[test]
+    fn backup_files_only_lists_valid_backup_entries() {
+        let rows = vec![
+            json!({"name": "snap1.backup", "type": "backup", "size": 123}),
+            json!({"name": "export.rsc", "type": "script", "size": 10}),
+            json!({"name": "odd name.backup", "type": "backup", "size": 10}),
+            json!({"name": "plain.backup", "size": 5}),
+        ];
+        assert_eq!(
+            backup_files(&rows),
+            vec![
+                ("snap1.backup".to_string(), "123".to_string()),
+                ("plain.backup".to_string(), "5".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn load_needs_the_file_name_typed_back() {
+        assert!(load_confirmed("snap1.backup", "snap1.backup"));
+        assert!(load_confirmed("snap1.backup", " snap1.backup "));
+        assert!(!load_confirmed("snap1.backup", "snap1"));
+        assert!(!load_confirmed("snap1.backup", ""));
+        assert!(!load_confirmed("", ""));
     }
 }

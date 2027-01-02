@@ -15,8 +15,8 @@ use crate::store::{DeskStore, SavedRouter};
 use crate::telemetry::{TelemetryHistory, parse_sfp_monitor};
 use crate::theme;
 use crate::windows::{
-    CrudModal, CveFilter, MenuGroup, RouterData, UiScratch, WinAction, WinKind, modal_to_request,
-    render_crud_modal, render_window_body,
+    BackupOp, BackupState, CrudModal, CveFilter, MenuGroup, RouterData, UiScratch, WinAction,
+    WinKind, backup_command, modal_to_request, render_crud_modal, render_window_body,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +42,13 @@ enum BgEvent {
         res: Result<Value, RequestError>,
     },
     Ping(Result<Value, RequestError>),
+    // Carries only the operation and file name: the command itself holds
+    // the backup password and is never stored or shown.
+    Backup {
+        op: BackupOp,
+        name: String,
+        res: Result<Value, RequestError>,
+    },
     Action {
         ok_msg: String,
         refresh: WinKind,
@@ -116,6 +123,7 @@ pub struct OpenRosDeskApp {
     term_history: Vec<(String, String, bool)>,
     ping_target: String,
     ping_output: String,
+    backup: BackupState,
 
     connect_rx: Option<Receiver<Result<(RouterClient, Value), RequestError>>>,
 }
@@ -163,6 +171,7 @@ impl OpenRosDeskApp {
             term_history: Vec::new(),
             ping_target: "1.1.1.1".into(),
             ping_output: String::new(),
+            backup: BackupState::default(),
             connect_rx: None,
         }
     }
@@ -370,6 +379,7 @@ impl OpenRosDeskApp {
                         WinKind::FirewallFilter => self.data.firewall_rules = arr,
                         WinKind::SystemUsers => self.data.users = arr,
                         WinKind::Log => self.data.logs = arr,
+                        WinKind::Backup => self.data.backup_files = arr,
                         WinKind::Generic { endpoint, .. } => {
                             self.data.generic_tables.insert(endpoint, arr);
                         }
@@ -407,6 +417,38 @@ impl OpenRosDeskApp {
                             .to_string();
                     }
                     Err(e) => self.ping_output = format!("Error: {e}"),
+                },
+                BgEvent::Backup { op, name, res } => match res {
+                    Ok(v) => {
+                        self.backup.output = v
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        self.status_msg = Some((
+                            match op {
+                                BackupOp::Save => format!("Saved backup {name}."),
+                                BackupOp::Verify => format!("Backup {name} verified."),
+                                BackupOp::Load => format!("Backup {name} restored."),
+                            },
+                            false,
+                        ));
+                        self.refresh_window(&WinKind::Backup);
+                        self.refresh_window(&WinKind::generic(
+                            "File List",
+                            "/rest/file",
+                            &[".id", "name", "type", "size"],
+                            &["ID", "Name", "Type", "Size"],
+                        ));
+                        if op == BackupOp::Load {
+                            self.refresh_window(&WinKind::Dashboard);
+                        }
+                    }
+                    Err(e) => {
+                        self.backup.output = format!("Error: {e}");
+                        self.status_msg = Some((e.to_string(), true));
+                    }
                 },
                 BgEvent::Action {
                     ok_msg,
@@ -491,6 +533,10 @@ impl OpenRosDeskApp {
                         res: client.get_json(&url),
                     }
                 }
+                WinKind::Backup => BgEvent::Table {
+                    kind: kind_owned,
+                    res: client.get_json("/rest/file"),
+                },
                 WinKind::Terminal | WinKind::Ping => return,
             };
             let _ = tx.send(ev);
@@ -564,6 +610,32 @@ impl OpenRosDeskApp {
                         });
                     }
                 }
+                WinAction::RunBackup(req) => {
+                    // The password field is cleared as soon as the request
+                    // is taken over, whatever happens next.
+                    self.backup.password.clear();
+                    let Some(cmd) = backup_command(req.op, &req.name, &req.password) else {
+                        self.status_msg = Some(("Invalid backup name or password.".into(), true));
+                        continue;
+                    };
+                    if let Some(client) = self.client.clone() {
+                        let tx = self.tx.clone();
+                        self.busy = true;
+                        self.backup.output = match req.op {
+                            BackupOp::Save => format!("Saving {}...", req.name),
+                            BackupOp::Verify => format!("Verifying {}...", req.name),
+                            BackupOp::Load => format!("Loading {}...", req.name),
+                        };
+                        thread::spawn(move || {
+                            let res = client.post_json("/rest/exec", &json!({ "command": cmd }));
+                            let _ = tx.send(BgEvent::Backup {
+                                op: req.op,
+                                name: req.name,
+                                res,
+                            });
+                        });
+                    }
+                }
                 WinAction::RunCveScan => {
                     if let Some(client) = self.client.clone() {
                         let tx = self.tx.clone();
@@ -590,6 +662,7 @@ impl OpenRosDeskApp {
         self.chart_iface.clear();
         self.term_history.clear();
         self.ping_output.clear();
+        self.backup = BackupState::default();
         self.status_msg = None;
         self.busy = false;
     }
@@ -1413,6 +1486,7 @@ impl OpenRosDeskApp {
                     term_history: &self.term_history,
                     ping_target: &mut self.ping_target,
                     ping_output: &self.ping_output,
+                    backup: &mut self.backup,
                     cve_filter: &mut self.cve_filter,
                     cve_layer: &mut self.cve_layer,
                     busy: self.busy,
