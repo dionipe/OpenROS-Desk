@@ -222,6 +222,31 @@ impl MenuGroup {
                     ),
                 ),
                 (
+                    "DNS Forwarders",
+                    WinKind::generic(
+                        "DNS Forwarders",
+                        "/rest/ip/dns/forwarders",
+                        &[
+                            ".id",
+                            "name",
+                            "dns-servers",
+                            "doh-servers",
+                            "verify-doh-certificate",
+                            "disabled",
+                            "comment",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "DNS Servers",
+                            "DoH Servers",
+                            "Verify DoH Certificate",
+                            "Disabled",
+                            "Comment",
+                        ],
+                    ),
+                ),
+                (
                     "VRF",
                     WinKind::generic(
                         "VRF List",
