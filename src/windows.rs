@@ -31,6 +31,8 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
+        /// Print-only table: no Remove button.
+        read_only: bool,
     },
 }
 
@@ -46,7 +48,33 @@ impl WinKind {
             endpoint: endpoint.to_string(),
             keys: keys.to_vec(),
             headers: headers.to_vec(),
+            read_only: false,
         }
+    }
+
+    /// Generic table whose rows cannot be removed (print-only menus
+    /// such as Connections and DNS Cache), so no Remove button is shown.
+    pub fn generic_read_only(
+        title: &str,
+        endpoint: &str,
+        keys: &'static [&'static str],
+        headers: &'static [&'static str],
+    ) -> Self {
+        let mut kind = Self::generic(title, endpoint, keys, headers);
+        if let Self::Generic { read_only, .. } = &mut kind {
+            *read_only = true;
+        }
+        kind
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Generic {
+                read_only: true,
+                ..
+            }
+        )
     }
 
     pub fn title(&self) -> String {
@@ -165,7 +193,31 @@ impl MenuGroup {
                         &["ID", "Name", "Address", "Type", "TTL"],
                     ),
                 ),
+                (
+                    "DNS Cache",
+                    WinKind::generic_read_only(
+                        "DNS Cache",
+                        "/rest/ip/dns/cache",
+                        &[".id", "name", "type", "data", "ttl", "static", "negative"],
+                        &["ID", "Name", "Type", "Data", "TTL", "Static", "Negative"],
+                    ),
+                ),
                 ("Firewall", WinKind::FirewallFilter),
+                (
+                    "Connections",
+                    WinKind::generic_read_only(
+                        "Firewall Connections",
+                        "/rest/ip/firewall/connection",
+                        &["protocol", "src-address", "dst-address", "state", "timeout"],
+                        &[
+                            "Protocol",
+                            "Src. Address",
+                            "Dst. Address",
+                            "State",
+                            "Timeout",
+                        ],
+                    ),
+                ),
                 (
                     "Hotspot",
                     WinKind::generic(
@@ -656,7 +708,7 @@ pub fn render_window_body(
                 keys,
                 headers,
                 None,
-                Some(endpoint.as_str()),
+                (!kind.is_read_only()).then_some(endpoint.as_str()),
                 scratch,
                 out,
             );
@@ -1635,5 +1687,32 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::SystemUsers,
             "User created.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn menu_item(group: MenuGroup, label: &str) -> WinKind {
+        group
+            .items()
+            .into_iter()
+            .find(|(name, _)| *name == label)
+            .map(|(_, kind)| kind)
+            .unwrap_or_else(|| panic!("menu item {label} not found"))
+    }
+
+    #[test]
+    fn generic_tables_are_removable_by_default() {
+        let kind = WinKind::generic("ARP List", "/rest/ip/arp", &[".id"], &["ID"]);
+        assert!(!kind.is_read_only());
+        assert!(!menu_item(MenuGroup::Ip, "ARP").is_read_only());
+    }
+
+    #[test]
+    fn connections_and_dns_cache_are_read_only() {
+        assert!(menu_item(MenuGroup::Ip, "Connections").is_read_only());
+        assert!(menu_item(MenuGroup::Ip, "DNS Cache").is_read_only());
     }
 }
