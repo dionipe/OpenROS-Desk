@@ -234,6 +234,8 @@ impl MenuGroup {
                             "used",
                             "total",
                             "available",
+                            "conflicts",
+                            "free-ranges",
                             "comment",
                         ],
                         &[
@@ -244,6 +246,8 @@ impl MenuGroup {
                             "Used",
                             "Total",
                             "Available",
+                            "Conflicts",
+                            "Free Ranges",
                             "Comment",
                         ],
                     ),
@@ -253,8 +257,55 @@ impl MenuGroup {
                     WinKind::generic_read_only(
                         "IP Pool Used",
                         "/rest/ip/pool/used",
-                        &[".id", "pool", "address", "owner", "info"],
-                        &["ID", "Pool", "Address", "Owner", "Info"],
+                        &[
+                            ".id",
+                            "pool",
+                            "address",
+                            "service",
+                            "interface",
+                            "user",
+                            "mac-address",
+                            "conflict",
+                            "owner",
+                            "info",
+                        ],
+                        &[
+                            "ID",
+                            "Pool",
+                            "Address",
+                            "Service",
+                            "Interface",
+                            "User",
+                            "MAC Address",
+                            "Conflict",
+                            "Owner",
+                            "Info",
+                        ],
+                    ),
+                ),
+                (
+                    "Pool Inventory",
+                    WinKind::generic_read_only(
+                        "IP Pool Inventory",
+                        "/rest/ip/pool/inventory",
+                        &[
+                            ".id",
+                            "pool",
+                            "total",
+                            "used",
+                            "free",
+                            "conflicts",
+                            "free-ranges",
+                        ],
+                        &[
+                            "ID",
+                            "Pool",
+                            "Total",
+                            "Used",
+                            "Free",
+                            "Conflicts",
+                            "Free Ranges",
+                        ],
                     ),
                 ),
                 ("Routes", WinKind::IpRoutes),
@@ -1690,5 +1741,49 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::SystemUsers,
             "User created.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ip_item(label: &str) -> WinKind {
+        MenuGroup::Ip
+            .items()
+            .into_iter()
+            .find(|(name, _)| *name == label)
+            .map(|(_, kind)| kind)
+            .unwrap_or_else(|| panic!("IP menu item {label} missing"))
+    }
+
+    fn generic_keys(kind: &WinKind) -> Vec<&'static str> {
+        match kind {
+            WinKind::Generic { keys, headers, .. } => {
+                assert_eq!(keys.len(), headers.len(), "keys/headers must align");
+                keys.clone()
+            }
+            other => panic!("expected generic table, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pool_inventory_is_read_only_with_free_and_conflicts() {
+        let kind = ip_item("Pool Inventory");
+        assert!(kind.is_read_only());
+        let keys = generic_keys(&kind);
+        for key in ["pool", "total", "used", "free", "conflicts", "free-ranges"] {
+            assert!(keys.contains(&key), "inventory key {key} missing");
+        }
+    }
+
+    #[test]
+    fn pool_used_shows_service_and_interface() {
+        let kind = ip_item("Pool Used");
+        assert!(kind.is_read_only());
+        let keys = generic_keys(&kind);
+        for key in ["service", "interface", "user", "mac-address", "conflict"] {
+            assert!(keys.contains(&key), "pool used key {key} missing");
+        }
     }
 }
