@@ -515,7 +515,7 @@ impl OpenRosDeskApp {
                         let tx = self.tx.clone();
                         self.busy = true;
                         thread::spawn(move || {
-                            let res = client.post_json(path, &body);
+                            let res = client.put_json(path, &body);
                             let _ = tx.send(BgEvent::Action {
                                 ok_msg: ok_msg.into(),
                                 refresh,
