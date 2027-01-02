@@ -212,6 +212,15 @@ impl MenuGroup {
                     ),
                 ),
                 (
+                    "DHCP Network",
+                    WinKind::generic(
+                        "DHCP Server Networks",
+                        "/rest/ip/dhcp-server/network",
+                        &[".id", "address", "gateway", "dns-server"],
+                        &["ID", "Address", "Gateway", "DNS Server"],
+                    ),
+                ),
+                (
                     "DNS",
                     WinKind::generic(
                         "DNS Static",
