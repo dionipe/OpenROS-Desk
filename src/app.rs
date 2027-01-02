@@ -1267,6 +1267,26 @@ impl OpenRosDeskApp {
                     leaf(ui, "Interfaces", WinKind::Interfaces);
                     leaf(
                         ui,
+                        "Interface List",
+                        WinKind::generic(
+                            "Interface Lists",
+                            "/rest/interface/list",
+                            &[".id", "name", "include", "exclude"],
+                            &["ID", "Name", "Include", "Exclude"],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Interface List Member",
+                        WinKind::generic(
+                            "Interface List Members",
+                            "/rest/interface/list/member",
+                            &[".id", "list", "interface"],
+                            &["ID", "List", "Interface"],
+                        ),
+                    );
+                    leaf(
+                        ui,
                         "WireGuard",
                         WinKind::generic(
                             "WireGuard",
