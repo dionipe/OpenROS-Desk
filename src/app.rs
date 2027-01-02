@@ -1318,8 +1318,8 @@ impl OpenRosDeskApp {
                         WinKind::generic(
                             "File List",
                             "/rest/file",
-                            &[".id", "name", "type", "size"],
-                            &["ID", "Name", "Type", "Size"],
+                            &[".id", "name", "type", "size", "mtime"],
+                            &["ID", "Name", "Type", "Size", "Mtime"],
                         ),
                     );
                     leaf(ui, "Log", WinKind::Log);
