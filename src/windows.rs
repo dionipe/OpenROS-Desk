@@ -528,6 +528,36 @@ impl MenuGroup {
                     ),
                 ),
                 (
+                    "IPsec Profile",
+                    WinKind::generic(
+                        "IPsec Profiles",
+                        "/rest/ip/ipsec/profile",
+                        &[".id", "name", "enc-algorithm", "hash-algorithm", "dh-group"],
+                        &["ID", "Name", "Enc. Algorithm", "Hash Algorithm", "DH Group"],
+                    ),
+                ),
+                (
+                    "IPsec Mode Config",
+                    WinKind::generic(
+                        "IPsec Mode Configs",
+                        "/rest/ip/ipsec/mode-config",
+                        &[
+                            ".id",
+                            "name",
+                            "responder",
+                            "address",
+                            "address-prefix-length",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "Responder",
+                            "Address",
+                            "Address Prefix Length",
+                        ],
+                    ),
+                ),
+                (
                     "IPsec",
                     WinKind::generic(
                         "IPsec Peers",
