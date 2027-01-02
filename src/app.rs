@@ -1334,6 +1334,58 @@ impl OpenRosDeskApp {
                             &["ID", "Service", "Address", "Disabled"],
                         ),
                     );
+                    leaf(
+                        ui,
+                        "GRE",
+                        WinKind::generic(
+                            "GRE Tunnels",
+                            "/rest/interface/gre",
+                            &[
+                                ".id",
+                                "name",
+                                "local-address",
+                                "remote-address",
+                                "mtu",
+                                "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Local Address",
+                                "Remote Address",
+                                "MTU",
+                                "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "IPIP",
+                        WinKind::generic(
+                            "IPIP Tunnels",
+                            "/rest/interface/ipip",
+                            &[
+                                ".id",
+                                "name",
+                                "local-address",
+                                "remote-address",
+                                "mtu",
+                                "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Local Address",
+                                "Remote Address",
+                                "MTU",
+                                "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
                     group(ui, MenuGroup::Tools);
                     leaf(
                         ui,
