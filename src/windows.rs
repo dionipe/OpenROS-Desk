@@ -99,6 +99,40 @@ impl WinKind {
         )
     }
 
+    pub fn scheduler() -> Self {
+        Self::generic(
+            "Scheduler",
+            "/rest/system/scheduler",
+            &[
+                ".id",
+                "name",
+                "interval",
+                "on-event",
+                "run-count",
+                "disabled",
+                "comment",
+            ],
+            &[
+                "ID",
+                "Name",
+                "Interval",
+                "On Event",
+                "Run Count",
+                "Disabled",
+                "Comment",
+            ],
+        )
+    }
+
+    pub fn scripts() -> Self {
+        Self::generic(
+            "Scripts",
+            "/rest/system/script",
+            &[".id", "name", "run-count", "comment", "source"],
+            &["ID", "Name", "Run Count", "Comment", "Source"],
+        )
+    }
+
     pub fn title(&self) -> String {
         match self {
             Self::Dashboard => "System → Resources".into(),
@@ -1316,24 +1350,8 @@ impl MenuGroup {
                     ),
                 ),
                 ("Resources", WinKind::Dashboard),
-                (
-                    "Scheduler",
-                    WinKind::generic(
-                        "Scheduler",
-                        "/rest/system/scheduler",
-                        &[".id", "name", "interval", "on-event", "disabled"],
-                        &["ID", "Name", "Interval", "On Event", "Disabled"],
-                    ),
-                ),
-                (
-                    "Scripts",
-                    WinKind::generic(
-                        "Scripts",
-                        "/rest/system/script",
-                        &[".id", "name", "owner", "comment"],
-                        &["ID", "Name", "Owner", "Comment"],
-                    ),
-                ),
+                ("Scheduler", WinKind::scheduler()),
+                ("Scripts", WinKind::scripts()),
                 ("Security CVE/KEV", WinKind::Security),
                 ("Users", WinKind::SystemUsers),
                 (
@@ -1484,6 +1502,18 @@ pub enum CrudModal {
         servers: String,
         allow_remote_requests: bool,
     },
+    Script {
+        name: String,
+        source: String,
+        comment: String,
+    },
+    Scheduler {
+        name: String,
+        interval: String,
+        on_event: String,
+        start_time: String,
+        comment: String,
+    },
 }
 
 impl CrudModal {
@@ -1495,6 +1525,8 @@ impl CrudModal {
             Self::User { .. } => "New User",
             Self::Identity { .. } => "Edit Identity",
             Self::DnsSettings { .. } => "Edit DNS Settings",
+            Self::Script { .. } => "New Script",
+            Self::Scheduler { .. } => "New Scheduler",
         }
     }
 }
@@ -1913,17 +1945,69 @@ pub fn render_window_body(
                 .get(endpoint)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
+            let add_modal = match endpoint.as_str() {
+                "/rest/system/script" => Some(CrudModal::Script {
+                    name: String::new(),
+                    source: String::new(),
+                    comment: String::new(),
+                }),
+                "/rest/system/scheduler" => Some(CrudModal::Scheduler {
+                    name: String::new(),
+                    interval: "1d".into(),
+                    on_event: String::new(),
+                    start_time: "startup".into(),
+                    comment: String::new(),
+                }),
+                _ => None,
+            };
             render_simple_table(
                 ui,
                 kind,
                 rows,
                 keys,
                 headers,
-                singleton_edit_modal(kind, rows),
+                add_modal.or_else(|| singleton_edit_modal(kind, rows)),
                 (!kind.is_read_only()).then_some(endpoint.as_str()),
                 scratch,
                 out,
             );
+            if endpoint == "/rest/system/script" {
+                render_script_source_preview(ui, kind, rows, scratch);
+            }
+        }
+    }
+}
+
+/// Read-only view of the selected script's source. There is deliberately
+/// no Run button: script execution is not reachable through the REST API
+/// (see the pull request description).
+fn render_script_source_preview(
+    ui: &mut Ui,
+    kind: &WinKind,
+    rows: &[Value],
+    scratch: &UiScratch<'_>,
+) {
+    let selected = scratch.selected_ids.get(&kind.id_str());
+    let row = selected.and_then(|id| rows.iter().find(|r| json_str(r, ".id") == *id));
+    ui.separator();
+    match row {
+        Some(r) => {
+            ui.label(
+                RichText::new(format!("Source — {}", json_str(r, "name")))
+                    .color(theme::MUTED)
+                    .size(11.0),
+            );
+            let mut source = json_str(r, "source");
+            ui.add(
+                egui::TextEdit::multiline(&mut source)
+                    .code_editor()
+                    .desired_rows(6)
+                    .desired_width(f32::INFINITY)
+                    .interactive(false),
+            );
+        }
+        None => {
+            ui.colored_label(theme::MUTED, "Select a script to view its source.");
         }
     }
 }
@@ -3525,7 +3609,11 @@ pub fn render_crud_modal(ctx: &egui::Context, modal: &mut CrudModal, out: &mut V
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.set_min_width(340.0);
+            let wide = matches!(
+                modal,
+                CrudModal::Script { .. } | CrudModal::Scheduler { .. }
+            );
+            ui.set_min_width(if wide { 520.0 } else { 340.0 });
             egui::Grid::new("crud_modal_grid")
                 .num_columns(2)
                 .spacing([12.0, 7.0])
@@ -3618,14 +3706,82 @@ pub fn render_crud_modal(ctx: &egui::Context, modal: &mut CrudModal, out: &mut V
                         ui.checkbox(allow_remote_requests, "");
                         ui.end_row();
                     }
+                    CrudModal::Script {
+                        name,
+                        source,
+                        comment,
+                    } => {
+                        ui.label("Name:");
+                        ui.add(
+                            egui::TextEdit::singleline(name)
+                                .hint_text("my-script")
+                                .desired_width(420.0),
+                        );
+                        ui.end_row();
+                        ui.label("Source:");
+                        ui.add(
+                            egui::TextEdit::multiline(source)
+                                .code_editor()
+                                .desired_rows(10)
+                                .desired_width(420.0),
+                        );
+                        ui.end_row();
+                        ui.label("Comment:");
+                        ui.add(egui::TextEdit::singleline(comment).desired_width(420.0));
+                        ui.end_row();
+                    }
+                    CrudModal::Scheduler {
+                        name,
+                        interval,
+                        on_event,
+                        start_time,
+                        comment,
+                    } => {
+                        ui.label("Name:");
+                        ui.add(
+                            egui::TextEdit::singleline(name)
+                                .hint_text("my-schedule")
+                                .desired_width(420.0),
+                        );
+                        ui.end_row();
+                        ui.label("Interval:");
+                        ui.add(
+                            egui::TextEdit::singleline(interval)
+                                .hint_text("1d, 1h30m, 00:30:00")
+                                .desired_width(420.0),
+                        );
+                        ui.end_row();
+                        ui.label("Start Time:");
+                        ui.add(
+                            egui::TextEdit::singleline(start_time)
+                                .hint_text("startup or 03:00:00")
+                                .desired_width(420.0),
+                        );
+                        ui.end_row();
+                        ui.label("On Event:");
+                        ui.add(
+                            egui::TextEdit::multiline(on_event)
+                                .code_editor()
+                                .desired_rows(6)
+                                .desired_width(420.0),
+                        );
+                        ui.end_row();
+                        ui.label("Comment:");
+                        ui.add(egui::TextEdit::singleline(comment).desired_width(420.0));
+                        ui.end_row();
+                    }
                 });
+            if let Some(err) = modal_error(modal) {
+                ui.add_space(6.0);
+                ui.colored_label(Color32::from_rgb(220, 90, 90), err);
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 let can_apply =
                     !matches!(modal, CrudModal::Identity { name } if name.trim().is_empty());
                 if ui
                     .add_enabled(
-                        can_apply,
+                        can_apply && modal_error(modal).is_none(),
                         egui::Button::new(RichText::new("Apply / OK").color(theme::BG).strong()),
                     )
                     .clicked()
@@ -3742,7 +3898,172 @@ pub fn modal_to_request(
             ),
             "DNS settings updated.",
         ),
+        CrudModal::Script {
+            name,
+            source,
+            comment,
+        } => {
+            let mut body = json!({
+                "name": name.trim(),
+                // Source is sent verbatim (only trailing blank lines are
+                // trimmed); JSON encoding carries quotes/braces safely, so
+                // no command string is ever built from it here.
+                "source": source.trim_end(),
+            });
+            if !comment.trim().is_empty() {
+                body["comment"] = json!(comment.trim());
+            }
+            (
+                ModalMethod::Put,
+                "/rest/system/script",
+                body,
+                WinKind::scripts(),
+                "Script added.",
+            )
+        }
+        CrudModal::Scheduler {
+            name,
+            interval,
+            on_event,
+            start_time,
+            comment,
+        } => {
+            let mut body = json!({
+                "name": name.trim(),
+                "interval": interval.trim(),
+                "on-event": on_event.trim_end(),
+            });
+            if !start_time.trim().is_empty() {
+                body["start-time"] = json!(start_time.trim());
+            }
+            if !comment.trim().is_empty() {
+                body["comment"] = json!(comment.trim());
+            }
+            (
+                ModalMethod::Put,
+                "/rest/system/scheduler",
+                body,
+                WinKind::scheduler(),
+                "Scheduler entry added.",
+            )
+        }
     }
+}
+
+/// Client-side validation for the script/scheduler dialogs. Other dialogs
+/// keep their existing behaviour (the server validates). Bodies are JSON,
+/// never a command string, so this guards shape and required fields rather
+/// than shell-style injection; control characters are still rejected so a
+/// pasted NUL/escape cannot reach the router.
+pub fn modal_error(modal: &CrudModal) -> Option<String> {
+    fn valid_name(name: &str) -> bool {
+        let n = name.trim();
+        !n.is_empty()
+            && n.chars().count() <= 64
+            && n.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    }
+    fn valid_code(code: &str) -> bool {
+        !code.trim().is_empty()
+            && code
+                .chars()
+                .all(|c| !c.is_control() || matches!(c, '\n' | '\t' | '\r'))
+    }
+    match modal {
+        CrudModal::Script { name, source, .. } => {
+            if !valid_name(name) {
+                Some("Name is required (letters, digits, - _ . only, no spaces).".into())
+            } else if !valid_code(source) {
+                Some("Source is required.".into())
+            } else {
+                None
+            }
+        }
+        CrudModal::Scheduler {
+            name,
+            interval,
+            on_event,
+            start_time,
+            ..
+        } => {
+            if !valid_name(name) {
+                Some("Name is required (letters, digits, - _ . only, no spaces).".into())
+            } else if !valid_interval(interval) {
+                Some("Interval must look like 1d, 1h30m, 00:30:00, or seconds.".into())
+            } else if !valid_start_time(start_time) {
+                Some("Start Time must be empty, startup, or HH:MM:SS.".into())
+            } else if !valid_code(on_event) {
+                Some("On Event is required.".into())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Mirrors the server interval grammar (`1w2d3h4m5s`, `HH:MM:SS`, plain
+/// seconds, at most ten years) so an invalid interval is caught here
+/// instead of round-tripping to an error.
+fn valid_interval(raw: &str) -> bool {
+    const MAX_SECS: u64 = 315_360_000;
+    let s = raw.trim();
+    if s.is_empty() {
+        return false;
+    }
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() == 3 {
+        let parsed: Option<Vec<u64>> = parts.iter().map(|p| p.parse().ok()).collect();
+        return match parsed.as_deref() {
+            Some([h, m, sec]) => *m < 60 && *sec < 60 && h * 3600 + m * 60 + sec <= MAX_SECS,
+            _ => false,
+        };
+    }
+    if let Ok(plain) = s.parse::<u64>() {
+        return plain <= MAX_SECS;
+    }
+    let mut total: u64 = 0;
+    let mut num: Option<u64> = None;
+    for ch in s.chars() {
+        if let Some(d) = ch.to_digit(10) {
+            num = Some(
+                num.unwrap_or(0)
+                    .saturating_mul(10)
+                    .saturating_add(u64::from(d)),
+            );
+        } else {
+            let mult = match ch {
+                'w' => 604_800,
+                'd' => 86_400,
+                'h' => 3_600,
+                'm' => 60,
+                's' => 1,
+                _ => return false,
+            };
+            let Some(n) = num.take() else { return false };
+            total = total.saturating_add(n.saturating_mul(mult));
+            if total > MAX_SECS {
+                return false;
+            }
+        }
+    }
+    if let Some(n) = num {
+        total = total.saturating_add(n);
+    }
+    total <= MAX_SECS
+}
+
+fn valid_start_time(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.is_empty() || s == "startup" {
+        return true;
+    }
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    let parsed: Option<Vec<u64>> = parts.iter().map(|p| p.parse().ok()).collect();
+    matches!(parsed.as_deref(), Some([h, m, sec]) if *h < 24 && *m < 60 && *sec < 60)
 }
 
 /// Confirmation dialog shown before an interface is disabled. Disabling
@@ -4374,6 +4695,95 @@ mod tests {
         assert!(!load_confirmed("snap1.backup", "snap1"));
         assert!(!load_confirmed("snap1.backup", ""));
         assert!(!load_confirmed("", ""));
+    }
+
+    #[test]
+    fn script_request_preserves_source_and_omits_empty_comment() {
+        let modal = CrudModal::Script {
+            name: " nightly ".into(),
+            source: ":log info \"a{b}\"\n:put $x\n\n".into(),
+            comment: "  ".into(),
+        };
+        assert_eq!(modal_error(&modal), None);
+        let (method, path, body, refresh, _) = modal_to_request(&modal);
+        assert_eq!(method, ModalMethod::Put);
+        assert_eq!(path, "/rest/system/script");
+        assert_eq!(body["name"], "nightly");
+        assert_eq!(body["source"], ":log info \"a{b}\"\n:put $x");
+        assert!(body.get("comment").is_none());
+        assert_eq!(refresh, WinKind::scripts());
+    }
+
+    #[test]
+    fn scheduler_request_carries_interval_start_time_and_on_event() {
+        let modal = CrudModal::Scheduler {
+            name: "backup-nightly".into(),
+            interval: "1d".into(),
+            on_event: "/system script run nightly".into(),
+            start_time: "03:00:00".into(),
+            comment: "daily".into(),
+        };
+        assert_eq!(modal_error(&modal), None);
+        let (method, path, body, refresh, _) = modal_to_request(&modal);
+        assert_eq!(method, ModalMethod::Put);
+        assert_eq!(path, "/rest/system/scheduler");
+        assert_eq!(body["interval"], "1d");
+        assert_eq!(body["start-time"], "03:00:00");
+        assert_eq!(body["on-event"], "/system script run nightly");
+        assert_eq!(body["comment"], "daily");
+        assert_eq!(refresh, WinKind::scheduler());
+    }
+
+    #[test]
+    fn script_and_scheduler_validation_rejects_bad_input() {
+        let bad_name = CrudModal::Script {
+            name: "two words".into(),
+            source: ":put 1".into(),
+            comment: String::new(),
+        };
+        assert!(modal_error(&bad_name).is_some());
+        let empty_source = CrudModal::Script {
+            name: "ok".into(),
+            source: "  \n".into(),
+            comment: String::new(),
+        };
+        assert!(modal_error(&empty_source).is_some());
+        for (interval, start_time, on_event) in [
+            ("bad", "startup", ":put 1"),
+            ("00:75:00", "startup", ":put 1"),
+            ("1d", "25:00:00", ":put 1"),
+            ("1d", "startup", ""),
+            ("", "startup", ":put 1"),
+        ] {
+            let modal = CrudModal::Scheduler {
+                name: "ok".into(),
+                interval: interval.into(),
+                on_event: on_event.into(),
+                start_time: start_time.into(),
+                comment: String::new(),
+            };
+            assert!(
+                modal_error(&modal).is_some(),
+                "interval={interval} start_time={start_time} on_event={on_event}"
+            );
+        }
+        for interval in ["0s", "1h30m", "1w2d", "00:30:15", "3600"] {
+            assert!(valid_interval(interval), "{interval}");
+        }
+    }
+
+    #[test]
+    fn script_and_scheduler_tables_expose_source_and_run_count() {
+        let WinKind::Generic { endpoint, keys, .. } = WinKind::scripts() else {
+            panic!("scripts must be a generic table");
+        };
+        assert_eq!(endpoint, "/rest/system/script");
+        assert!(keys.contains(&"source") && keys.contains(&"run-count"));
+        let WinKind::Generic { endpoint, keys, .. } = WinKind::scheduler() else {
+            panic!("scheduler must be a generic table");
+        };
+        assert_eq!(endpoint, "/rest/system/scheduler");
+        assert!(keys.contains(&"on-event") && keys.contains(&"run-count"));
     }
 }
 
