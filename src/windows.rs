@@ -31,6 +31,8 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
+        /// Print-only table: no Remove button.
+        read_only: bool,
     },
 }
 
@@ -46,7 +48,33 @@ impl WinKind {
             endpoint: endpoint.to_string(),
             keys: keys.to_vec(),
             headers: headers.to_vec(),
+            read_only: false,
         }
+    }
+
+    /// Generic table whose rows cannot be removed (live print-only
+    /// menus such as BGP Session), so no Remove button is shown.
+    pub fn generic_read_only(
+        title: &str,
+        endpoint: &str,
+        keys: &'static [&'static str],
+        headers: &'static [&'static str],
+    ) -> Self {
+        let mut kind = Self::generic(title, endpoint, keys, headers);
+        if let Self::Generic { read_only, .. } = &mut kind {
+            *read_only = true;
+        }
+        kind
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Generic {
+                read_only: true,
+                ..
+            }
+        )
     }
 
     pub fn title(&self) -> String {
@@ -297,6 +325,33 @@ impl MenuGroup {
                         "/rest/generic/routing/bgp/connection",
                         &[".id", "name", "remote.address", "remote.as", "local.role"],
                         &["ID", "Name", "Remote Address", "Remote AS", "Role"],
+                    ),
+                ),
+                (
+                    "BGP Session",
+                    WinKind::generic_read_only(
+                        "BGP Sessions",
+                        "/rest/routing/bgp/session",
+                        &[
+                            ".id",
+                            "name",
+                            "remote.address",
+                            "remote.as",
+                            "local.as",
+                            "state",
+                            "uptime",
+                            "prefix-count",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "Remote Address",
+                            "Remote AS",
+                            "Local AS",
+                            "State",
+                            "Uptime",
+                            "Prefixes",
+                        ],
                     ),
                 ),
                 (
@@ -656,7 +711,7 @@ pub fn render_window_body(
                 keys,
                 headers,
                 None,
-                Some(endpoint.as_str()),
+                (!kind.is_read_only()).then_some(endpoint.as_str()),
                 scratch,
                 out,
             );
@@ -1635,5 +1690,25 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
             WinKind::SystemUsers,
             "User created.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn menu_item(group: MenuGroup, label: &str) -> WinKind {
+        group
+            .items()
+            .into_iter()
+            .find(|(name, _)| *name == label)
+            .map(|(_, kind)| kind)
+            .unwrap_or_else(|| panic!("menu item {label} not found"))
+    }
+
+    #[test]
+    fn bgp_session_is_read_only() {
+        assert!(menu_item(MenuGroup::Routing, "BGP Session").is_read_only());
+        assert!(!menu_item(MenuGroup::Routing, "BGP").is_read_only());
     }
 }
