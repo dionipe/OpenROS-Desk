@@ -1287,6 +1287,60 @@ impl OpenRosDeskApp {
                     );
                     leaf(
                         ui,
+                        "VLAN",
+                        WinKind::generic(
+                            "VLAN Interfaces",
+                            "/rest/interface/vlan",
+                            &[
+                                ".id",
+                                "name",
+                                "interface",
+                                "vlan-id",
+                                "mtu",
+                                "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Interface",
+                                "VLAN ID",
+                                "MTU",
+                                "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "Bridge Port",
+                        WinKind::generic(
+                            "Bridge Ports",
+                            "/rest/interface/bridge/port",
+                            &[
+                                ".id",
+                                "interface",
+                                "bridge",
+                                "pvid",
+                                "frame-types",
+                                "ingress-filtering",
+                                "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID",
+                                "Interface",
+                                "Bridge",
+                                "PVID",
+                                "Frame Types",
+                                "Ingress Filtering",
+                                "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
                         "PPP",
                         WinKind::generic(
                             "PPP Secrets",
