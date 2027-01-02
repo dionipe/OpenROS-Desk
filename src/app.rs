@@ -641,9 +641,7 @@ impl OpenRosDeskApp {
                 | WinKind::Interfaces
                 | WinKind::Ping
                 | WinKind::Traceroute
-                | WinKind::Torch => {
-                    BgEvent::Overview(client.get_json("/rest/webfig/overview"))
-                }
+                | WinKind::Torch => BgEvent::Overview(client.get_json("/rest/webfig/overview")),
                 WinKind::Sfp(iface) => {
                     let cmd = format!("/interface ethernet monitor {iface}");
                     let res = client.post_json("/rest/exec", &json!({ "command": cmd }));

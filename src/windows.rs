@@ -4121,6 +4121,117 @@ pub fn interface_toggle_request(name: &str, disabled: bool) -> (&'static str, Va
     )
 }
 
+/// Generic-table endpoints that get Enable/Disable buttons.
+///
+/// Only menus whose server-side `enable`/`disable` verbs really flip the
+/// row's `disabled` flag are listed. Deliberately excluded:
+/// - `/rest/generic/...` tables (WireGuard, User Manager, MPLS, routing):
+///   the server routes those to its generic-table CRUD handler, where a
+///   POST to `.../enable` is a singleton update of a table literally
+///   named `<table>/enable`, not the enable verb.
+/// - Menus without the verbs (IP Pool, Scripts, Files, Containers, VRF,
+///   Neighbors, RoMON): the server would reject the verb or, worse,
+///   stamp a meaningless `disabled` field on the row.
+/// - Packages: enable/disable there only schedules the change for the
+///   next reboot, which deserves its own dialog, not a row toggle.
+pub fn generic_toggle_supported(endpoint: &str) -> bool {
+    matches!(
+        endpoint,
+        "/rest/interface/bridge"
+            | "/rest/ip/arp"
+            | "/rest/ip/dhcp-client"
+            | "/rest/ip/dhcp-relay"
+            | "/rest/ip/dhcp-server"
+            | "/rest/ip/dns/static"
+            | "/rest/ip/hotspot"
+            | "/rest/ip/ipsec/peer"
+            | "/rest/ip/service"
+            | "/rest/ipv6/address"
+            | "/rest/ipv6/firewall/filter"
+            | "/rest/ipv6/nd"
+            | "/rest/ipv6/route"
+            | "/rest/ppp/secret"
+            | "/rest/queue/simple"
+            | "/rest/radius"
+            | "/rest/snmp/community"
+            | "/rest/system/logging"
+            | "/rest/system/scheduler"
+            | "/rest/tool/netwatch"
+    )
+}
+
+/// The row's current `disabled` state, when the server reports one.
+/// `None` means unknown, so both Enable and Disable stay clickable and
+/// the server's answer decides.
+fn row_disabled(row: &Value) -> Option<bool> {
+    match json_str(row, "disabled").as_str() {
+        "yes" | "true" => Some(true),
+        "no" | "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// REST request for enabling/disabling one generic-table row. The
+/// server forwards the `enable`/`disable` suffix to the menu verb and
+/// resolves the target from the `.id` in the JSON body.
+pub fn generic_toggle_request(endpoint: &str, id: &str, disabled: bool) -> (String, Value, String) {
+    let (verb, done) = if disabled {
+        ("disable", "disabled")
+    } else {
+        ("enable", "enabled")
+    };
+    (
+        format!("{endpoint}/{verb}"),
+        json!({ ".id": id }),
+        format!("Item {id} {done}."),
+    )
+}
+
+/// Confirmation dialog shown before a generic row is disabled.
+/// Depending on the menu this can cut a service, a queue, a DHCP server
+/// or even management access (IP Services), so it is never one click.
+pub fn render_disable_item_confirm(
+    ctx: &egui::Context,
+    pending: &PendingDisableItem,
+    out: &mut Vec<WinAction>,
+) {
+    egui::Window::new("Disable Item")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.set_min_width(360.0);
+            ui.label(
+                RichText::new(format!("Disable item {} in {}?", pending.id, pending.title))
+                    .strong()
+                    .size(14.0),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                "The item stays in the table but stops working until it is \
+                 enabled again. Depending on the menu this can interrupt a \
+                 service or, for IP Services, management access to the router.",
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    out.push(WinAction::CancelDisableItem);
+                }
+                if ui
+                    .button(RichText::new("Disable").color(theme::ERR_RED).strong())
+                    .clicked()
+                {
+                    out.push(WinAction::SetItemDisabled {
+                        endpoint: pending.endpoint.clone(),
+                        id: pending.id.clone(),
+                        disabled: true,
+                        refresh: pending.refresh.clone(),
+                    });
+                }
+            });
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4785,115 +4896,4 @@ mod tests {
         assert_eq!(endpoint, "/rest/system/scheduler");
         assert!(keys.contains(&"on-event") && keys.contains(&"run-count"));
     }
-}
-
-/// Generic-table endpoints that get Enable/Disable buttons.
-///
-/// Only menus whose server-side `enable`/`disable` verbs really flip the
-/// row's `disabled` flag are listed. Deliberately excluded:
-/// - `/rest/generic/...` tables (WireGuard, User Manager, MPLS, routing):
-///   the server routes those to its generic-table CRUD handler, where a
-///   POST to `.../enable` is a singleton update of a table literally
-///   named `<table>/enable`, not the enable verb.
-/// - Menus without the verbs (IP Pool, Scripts, Files, Containers, VRF,
-///   Neighbors, RoMON): the server would reject the verb or, worse,
-///   stamp a meaningless `disabled` field on the row.
-/// - Packages: enable/disable there only schedules the change for the
-///   next reboot, which deserves its own dialog, not a row toggle.
-pub fn generic_toggle_supported(endpoint: &str) -> bool {
-    matches!(
-        endpoint,
-        "/rest/interface/bridge"
-            | "/rest/ip/arp"
-            | "/rest/ip/dhcp-client"
-            | "/rest/ip/dhcp-relay"
-            | "/rest/ip/dhcp-server"
-            | "/rest/ip/dns/static"
-            | "/rest/ip/hotspot"
-            | "/rest/ip/ipsec/peer"
-            | "/rest/ip/service"
-            | "/rest/ipv6/address"
-            | "/rest/ipv6/firewall/filter"
-            | "/rest/ipv6/nd"
-            | "/rest/ipv6/route"
-            | "/rest/ppp/secret"
-            | "/rest/queue/simple"
-            | "/rest/radius"
-            | "/rest/snmp/community"
-            | "/rest/system/logging"
-            | "/rest/system/scheduler"
-            | "/rest/tool/netwatch"
-    )
-}
-
-/// The row's current `disabled` state, when the server reports one.
-/// `None` means unknown, so both Enable and Disable stay clickable and
-/// the server's answer decides.
-fn row_disabled(row: &Value) -> Option<bool> {
-    match json_str(row, "disabled").as_str() {
-        "yes" | "true" => Some(true),
-        "no" | "false" => Some(false),
-        _ => None,
-    }
-}
-
-/// REST request for enabling/disabling one generic-table row. The
-/// server forwards the `enable`/`disable` suffix to the menu verb and
-/// resolves the target from the `.id` in the JSON body.
-pub fn generic_toggle_request(endpoint: &str, id: &str, disabled: bool) -> (String, Value, String) {
-    let (verb, done) = if disabled {
-        ("disable", "disabled")
-    } else {
-        ("enable", "enabled")
-    };
-    (
-        format!("{endpoint}/{verb}"),
-        json!({ ".id": id }),
-        format!("Item {id} {done}."),
-    )
-}
-
-/// Confirmation dialog shown before a generic row is disabled.
-/// Depending on the menu this can cut a service, a queue, a DHCP server
-/// or even management access (IP Services), so it is never one click.
-pub fn render_disable_item_confirm(
-    ctx: &egui::Context,
-    pending: &PendingDisableItem,
-    out: &mut Vec<WinAction>,
-) {
-    egui::Window::new("Disable Item")
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.set_min_width(360.0);
-            ui.label(
-                RichText::new(format!("Disable item {} in {}?", pending.id, pending.title))
-                    .strong()
-                    .size(14.0),
-            );
-            ui.add_space(6.0);
-            ui.label(
-                "The item stays in the table but stops working until it is \
-                 enabled again. Depending on the menu this can interrupt a \
-                 service or, for IP Services, management access to the router.",
-            );
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
-                    out.push(WinAction::CancelDisableItem);
-                }
-                if ui
-                    .button(RichText::new("Disable").color(theme::ERR_RED).strong())
-                    .clicked()
-                {
-                    out.push(WinAction::SetItemDisabled {
-                        endpoint: pending.endpoint.clone(),
-                        id: pending.id.clone(),
-                        disabled: true,
-                        refresh: pending.refresh.clone(),
-                    });
-                }
-            });
-        });
 }
