@@ -33,7 +33,7 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
-        /// Print-only table (e.g. Neighbors, RoMON, DNS settings): no Remove button.
+        /// Print-only table: no Remove button.
         read_only: bool,
     },
 }
@@ -637,6 +637,70 @@ impl MenuGroup {
                 ),
             ],
             Self::System => vec![
+                (
+                    "Identity",
+                    WinKind::generic_read_only(
+                        "Identity",
+                        "/rest/system/identity",
+                        &["name"],
+                        &["Name"],
+                    ),
+                ),
+                (
+                    "Clock",
+                    WinKind::generic_read_only(
+                        "Clock",
+                        "/rest/system/clock",
+                        &[
+                            "time",
+                            "date",
+                            "time-zone-autodetect",
+                            "time-zone-name",
+                            "gmt-offset",
+                            "dst-active",
+                        ],
+                        &[
+                            "Time",
+                            "Date",
+                            "TZ Autodetect",
+                            "Time Zone",
+                            "GMT Offset",
+                            "DST Active",
+                        ],
+                    ),
+                ),
+                (
+                    "NTP Client",
+                    WinKind::generic_read_only(
+                        "NTP Client",
+                        "/rest/system/ntp/client",
+                        &[
+                            "enabled",
+                            "mode",
+                            "servers",
+                            "status",
+                            "synced-server",
+                            "system-offset",
+                        ],
+                        &[
+                            "Enabled",
+                            "Mode",
+                            "Servers",
+                            "Status",
+                            "Synced Server",
+                            "System Offset",
+                        ],
+                    ),
+                ),
+                (
+                    "NTP Server",
+                    WinKind::generic_read_only(
+                        "NTP Server",
+                        "/rest/system/ntp/server",
+                        &["enabled", "broadcast", "multicast", "manycast", "vrf"],
+                        &["Enabled", "Broadcast", "Multicast", "Manycast", "VRF"],
+                    ),
+                ),
                 ("License (MIT)", WinKind::SystemLicense),
                 (
                     "Logging",
@@ -2099,5 +2163,15 @@ mod tests {
         assert!(menu_item(MenuGroup::Ip, "DNS Settings").is_read_only());
         assert!(!menu_item(MenuGroup::Ip, "DNS Adlist").is_read_only());
         assert!(!menu_item(MenuGroup::Ip, "DNS").is_read_only());
+    }
+
+    #[test]
+    fn system_singletons_are_read_only() {
+        for label in ["Identity", "Clock", "NTP Client", "NTP Server"] {
+            assert!(
+                menu_item(MenuGroup::System, label).is_read_only(),
+                "{label} should be read-only"
+            );
+        }
     }
 }
