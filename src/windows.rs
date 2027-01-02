@@ -185,6 +185,52 @@ impl MenuGroup {
                     ),
                 ),
                 (
+                    "IPsec Policy",
+                    WinKind::generic(
+                        "IPsec Policies",
+                        "/rest/ip/ipsec/policy",
+                        &[
+                            ".id",
+                            "peer",
+                            "src-address",
+                            "dst-address",
+                            "proposal",
+                            "disabled",
+                        ],
+                        &[
+                            "ID",
+                            "Peer",
+                            "Src. Address",
+                            "Dst. Address",
+                            "Proposal",
+                            "Disabled",
+                        ],
+                    ),
+                ),
+                (
+                    "IPsec Proposal",
+                    WinKind::generic(
+                        "IPsec Proposals",
+                        "/rest/ip/ipsec/proposal",
+                        &[
+                            ".id",
+                            "name",
+                            "enc-algorithms",
+                            "auth-algorithms",
+                            "pfs-group",
+                            "disabled",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "Encryption",
+                            "Authentication",
+                            "PFS Group",
+                            "Disabled",
+                        ],
+                    ),
+                ),
+                (
                     "Neighbors",
                     WinKind::generic(
                         "Neighbors",
