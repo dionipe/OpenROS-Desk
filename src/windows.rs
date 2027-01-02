@@ -194,6 +194,15 @@ impl MenuGroup {
                     ),
                 ),
                 (
+                    "IPsec Identity",
+                    WinKind::generic(
+                        "IPsec Identities",
+                        "/rest/ip/ipsec/identity",
+                        &[".id", "peer", "auth-method", "disabled"],
+                        &["ID", "Peer", "Auth Method", "Disabled"],
+                    ),
+                ),
+                (
                     "Pool",
                     WinKind::generic(
                         "IP Pool",
