@@ -35,7 +35,8 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
-        /// Print-only table: no Remove button.
+        /// Print-only table (e.g. Neighbors, RoMON): no Remove or
+        /// Enable/Disable buttons.
         read_only: bool,
     },
 }
@@ -56,8 +57,8 @@ impl WinKind {
         }
     }
 
-    /// Generic table whose rows cannot be removed (discovery/singleton/print-only
-    /// menus), so no Remove button is shown.
+    /// Generic table whose rows cannot be removed or toggled
+    /// (discovery/singleton/print-only menus).
     pub fn generic_read_only(
         title: &str,
         endpoint: &str,
@@ -78,6 +79,21 @@ impl WinKind {
                 read_only: true,
                 ..
             }
+        )
+    }
+
+    /// Whether this window gets Enable/Disable toolbar buttons for the
+    /// selected row: generic tables only, never read-only ones, and only
+    /// for endpoints where the server really implements the verbs (see
+    /// `generic_toggle_supported`).
+    pub fn supports_toggle(&self) -> bool {
+        matches!(
+            self,
+            Self::Generic {
+                endpoint,
+                read_only: false,
+                ..
+            } if generic_toggle_supported(endpoint)
         )
     }
 
@@ -1475,6 +1491,15 @@ impl CrudModal {
     }
 }
 
+/// A generic-table row waiting for disable confirmation.
+#[derive(Debug, Clone)]
+pub struct PendingDisableItem {
+    pub title: String,
+    pub endpoint: String,
+    pub id: String,
+    pub refresh: WinKind,
+}
+
 pub enum WinAction {
     Refresh(WinKind),
     OpenSfp(String),
@@ -1486,6 +1511,15 @@ pub enum WinAction {
         disabled: bool,
     },
     OpenModal(CrudModal),
+    /// Ask for confirmation before disabling the selected generic row.
+    RequestDisableItem(PendingDisableItem),
+    CancelDisableItem,
+    SetItemDisabled {
+        endpoint: String,
+        id: String,
+        disabled: bool,
+        refresh: WinKind,
+    },
     DeleteItem {
         endpoint: String,
         ok_msg: String,
@@ -1570,12 +1604,15 @@ pub fn metric_card(ui: &mut Ui, label: &str, value: &str, value_color: Color32) 
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn winbox_toolbar(
     ui: &mut Ui,
     kind: &WinKind,
     add_modal: Option<CrudModal>,
     delete_base: Option<&str>,
     selected_id: Option<&str>,
+    toggle_base: Option<&str>,
+    selected_disabled: Option<bool>,
     filter_val: Option<&mut String>,
     out: &mut Vec<WinAction>,
 ) {
@@ -1604,6 +1641,41 @@ fn winbox_toolbar(
                     ok_msg: format!("Removed {id}."),
                     refresh: kind.clone(),
                 });
+            }
+        }
+        if let Some(base) = toggle_base {
+            let has_sel = selected_id.is_some_and(|s| !s.is_empty());
+            if ui
+                .add_enabled(
+                    has_sel && selected_disabled != Some(false),
+                    egui::Button::new("Enable"),
+                )
+                .on_hover_text("Enable the selected item")
+                .clicked()
+                && let Some(id) = selected_id
+            {
+                out.push(WinAction::SetItemDisabled {
+                    endpoint: base.to_string(),
+                    id: id.to_string(),
+                    disabled: false,
+                    refresh: kind.clone(),
+                });
+            }
+            if ui
+                .add_enabled(
+                    has_sel && selected_disabled != Some(true),
+                    egui::Button::new("Disable"),
+                )
+                .on_hover_text("Disable the selected item (asks for confirmation)")
+                .clicked()
+                && let Some(id) = selected_id
+            {
+                out.push(WinAction::RequestDisableItem(PendingDisableItem {
+                    title: kind.title(),
+                    endpoint: base.to_string(),
+                    id: id.to_string(),
+                    refresh: kind.clone(),
+                }));
             }
         }
         if ui.button("↻").on_hover_text("Refresh").clicked() {
@@ -1943,6 +2015,8 @@ fn render_interfaces(
         None,
         None,
         None,
+        None,
+        None,
         Some(filter_entry),
         out,
     );
@@ -2204,6 +2278,15 @@ fn render_simple_table(
 ) {
     let fkey = kind.id_str();
     let sel_id = scratch.selected_ids.get(&fkey).cloned();
+    let toggle_base = match kind {
+        WinKind::Generic { endpoint, .. } if kind.supports_toggle() => Some(endpoint.as_str()),
+        _ => None,
+    };
+    let selected_disabled = sel_id.as_deref().and_then(|sel| {
+        rows.iter()
+            .find(|r| json_str(r, ".id") == sel)
+            .and_then(row_disabled)
+    });
     let filter_entry = scratch.table_filters.entry(fkey.clone()).or_default();
     winbox_toolbar(
         ui,
@@ -2211,6 +2294,8 @@ fn render_simple_table(
         add_modal,
         delete_base,
         sel_id.as_deref(),
+        toggle_base,
+        selected_disabled,
         Some(filter_entry),
         out,
     );
@@ -2279,7 +2364,17 @@ fn render_log(
 ) {
     let fkey = WinKind::Log.id_str();
     let filter_entry = scratch.table_filters.entry(fkey).or_default();
-    winbox_toolbar(ui, &WinKind::Log, None, None, None, Some(filter_entry), out);
+    winbox_toolbar(
+        ui,
+        &WinKind::Log,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(filter_entry),
+        out,
+    );
     let q = filter_entry.to_ascii_lowercase();
 
     TableBuilder::new(ui)
@@ -2569,7 +2664,17 @@ fn render_traceroute(
 }
 
 fn render_license(ui: &mut Ui, data: &RouterData, out: &mut Vec<WinAction>) {
-    winbox_toolbar(ui, &WinKind::SystemLicense, None, None, None, None, out);
+    winbox_toolbar(
+        ui,
+        &WinKind::SystemLicense,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        out,
+    );
     let Some(lic) = &data.license else {
         ui.colored_label(theme::MUTED, "Memuat informasi lisensi...");
         return;
@@ -3456,4 +3561,186 @@ mod tests {
         assert_eq!(body, json!({ ".id": "bridge-local" }));
         assert_eq!(msg, "Interface bridge-local enabled.");
     }
+
+    #[test]
+    fn toggle_supported_for_menus_with_enable_disable_verbs() {
+        for endpoint in [
+            "/rest/ppp/secret",
+            "/rest/queue/simple",
+            "/rest/system/scheduler",
+            "/rest/tool/netwatch",
+            "/rest/interface/bridge",
+            "/rest/ip/service",
+            "/rest/radius",
+            "/rest/ip/dhcp-server",
+        ] {
+            assert!(generic_toggle_supported(endpoint), "{endpoint}");
+        }
+    }
+
+    #[test]
+    fn toggle_not_supported_where_verb_is_missing_or_unsafe() {
+        for endpoint in [
+            // No enable/disable verb on the server.
+            "/rest/ip/pool",
+            "/rest/system/script",
+            "/rest/file",
+            "/rest/container",
+            "/rest/ip/vrf",
+            "/rest/ip/neighbor",
+            "/rest/tool/romon/discover",
+            // Package enable/disable only schedules for next reboot.
+            "/rest/system/package",
+            // Generic-table CRUD endpoints: POST .../enable is not the verb.
+            "/rest/generic/interface/wireguard",
+            "/rest/generic/user-manager/user",
+            "/rest/generic/routing/bgp/connection",
+            "/rest/generic/mpls/ldp",
+        ] {
+            assert!(!generic_toggle_supported(endpoint), "{endpoint}");
+        }
+    }
+
+    #[test]
+    fn read_only_tables_never_support_toggle() {
+        assert!(menu_item(MenuGroup::Ip, "Neighbors").is_read_only());
+        assert!(menu_item(MenuGroup::Tools, "RoMON").is_read_only());
+        assert!(!menu_item(MenuGroup::Ip, "Neighbors").supports_toggle());
+        assert!(!menu_item(MenuGroup::Ip, "ARP").is_read_only());
+        let kind = WinKind::generic_read_only("PPP Secrets", "/rest/ppp/secret", &[".id"], &["ID"]);
+        assert!(!kind.supports_toggle());
+        let kind = WinKind::generic("PPP Secrets", "/rest/ppp/secret", &[".id"], &["ID"]);
+        assert!(kind.supports_toggle());
+    }
+
+    #[test]
+    fn toggle_request_targets_row_by_id() {
+        let (path, body, msg) = generic_toggle_request("/rest/ppp/secret", "*3", true);
+        assert_eq!(path, "/rest/ppp/secret/disable");
+        assert_eq!(body, json!({ ".id": "*3" }));
+        assert_eq!(msg, "Item *3 disabled.");
+        let (path, body, msg) = generic_toggle_request("/rest/queue/simple", "*1", false);
+        assert_eq!(path, "/rest/queue/simple/enable");
+        assert_eq!(body, json!({ ".id": "*1" }));
+        assert_eq!(msg, "Item *1 enabled.");
+    }
+
+    #[test]
+    fn row_disabled_reads_server_state() {
+        assert_eq!(row_disabled(&json!({ "disabled": "yes" })), Some(true));
+        assert_eq!(row_disabled(&json!({ "disabled": "no" })), Some(false));
+        assert_eq!(row_disabled(&json!({ "disabled": true })), Some(true));
+        assert_eq!(row_disabled(&json!({ "name": "x" })), None);
+    }
+}
+
+/// Generic-table endpoints that get Enable/Disable buttons.
+///
+/// Only menus whose server-side `enable`/`disable` verbs really flip the
+/// row's `disabled` flag are listed. Deliberately excluded:
+/// - `/rest/generic/...` tables (WireGuard, User Manager, MPLS, routing):
+///   the server routes those to its generic-table CRUD handler, where a
+///   POST to `.../enable` is a singleton update of a table literally
+///   named `<table>/enable`, not the enable verb.
+/// - Menus without the verbs (IP Pool, Scripts, Files, Containers, VRF,
+///   Neighbors, RoMON): the server would reject the verb or, worse,
+///   stamp a meaningless `disabled` field on the row.
+/// - Packages: enable/disable there only schedules the change for the
+///   next reboot, which deserves its own dialog, not a row toggle.
+pub fn generic_toggle_supported(endpoint: &str) -> bool {
+    matches!(
+        endpoint,
+        "/rest/interface/bridge"
+            | "/rest/ip/arp"
+            | "/rest/ip/dhcp-client"
+            | "/rest/ip/dhcp-relay"
+            | "/rest/ip/dhcp-server"
+            | "/rest/ip/dns/static"
+            | "/rest/ip/hotspot"
+            | "/rest/ip/ipsec/peer"
+            | "/rest/ip/service"
+            | "/rest/ipv6/address"
+            | "/rest/ipv6/firewall/filter"
+            | "/rest/ipv6/nd"
+            | "/rest/ipv6/route"
+            | "/rest/ppp/secret"
+            | "/rest/queue/simple"
+            | "/rest/radius"
+            | "/rest/snmp/community"
+            | "/rest/system/logging"
+            | "/rest/system/scheduler"
+            | "/rest/tool/netwatch"
+    )
+}
+
+/// The row's current `disabled` state, when the server reports one.
+/// `None` means unknown, so both Enable and Disable stay clickable and
+/// the server's answer decides.
+fn row_disabled(row: &Value) -> Option<bool> {
+    match json_str(row, "disabled").as_str() {
+        "yes" | "true" => Some(true),
+        "no" | "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// REST request for enabling/disabling one generic-table row. The
+/// server forwards the `enable`/`disable` suffix to the menu verb and
+/// resolves the target from the `.id` in the JSON body.
+pub fn generic_toggle_request(endpoint: &str, id: &str, disabled: bool) -> (String, Value, String) {
+    let (verb, done) = if disabled {
+        ("disable", "disabled")
+    } else {
+        ("enable", "enabled")
+    };
+    (
+        format!("{endpoint}/{verb}"),
+        json!({ ".id": id }),
+        format!("Item {id} {done}."),
+    )
+}
+
+/// Confirmation dialog shown before a generic row is disabled.
+/// Depending on the menu this can cut a service, a queue, a DHCP server
+/// or even management access (IP Services), so it is never one click.
+pub fn render_disable_item_confirm(
+    ctx: &egui::Context,
+    pending: &PendingDisableItem,
+    out: &mut Vec<WinAction>,
+) {
+    egui::Window::new("Disable Item")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.set_min_width(360.0);
+            ui.label(
+                RichText::new(format!("Disable item {} in {}?", pending.id, pending.title))
+                    .strong()
+                    .size(14.0),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                "The item stays in the table but stops working until it is \
+                 enabled again. Depending on the menu this can interrupt a \
+                 service or, for IP Services, management access to the router.",
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    out.push(WinAction::CancelDisableItem);
+                }
+                if ui
+                    .button(RichText::new("Disable").color(theme::ERR_RED).strong())
+                    .clicked()
+                {
+                    out.push(WinAction::SetItemDisabled {
+                        endpoint: pending.endpoint.clone(),
+                        id: pending.id.clone(),
+                        disabled: true,
+                        refresh: pending.refresh.clone(),
+                    });
+                }
+            });
+        });
 }
