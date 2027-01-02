@@ -31,6 +31,8 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
+        /// Print-only table (e.g. Neighbors, RoMON): no Remove button.
+        read_only: bool,
     },
 }
 
@@ -46,7 +48,33 @@ impl WinKind {
             endpoint: endpoint.to_string(),
             keys: keys.to_vec(),
             headers: headers.to_vec(),
+            read_only: false,
         }
+    }
+
+    /// Generic table whose rows cannot be removed (discovery/print-only
+    /// menus such as Neighbors and RoMON), so no Remove button is shown.
+    pub fn generic_read_only(
+        title: &str,
+        endpoint: &str,
+        keys: &'static [&'static str],
+        headers: &'static [&'static str],
+    ) -> Self {
+        let mut kind = Self::generic(title, endpoint, keys, headers);
+        if let Self::Generic { read_only, .. } = &mut kind {
+            *read_only = true;
+        }
+        kind
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Generic {
+                read_only: true,
+                ..
+            }
+        )
     }
 
     pub fn title(&self) -> String {
@@ -186,7 +214,7 @@ impl MenuGroup {
                 ),
                 (
                     "Neighbors",
-                    WinKind::generic(
+                    WinKind::generic_read_only(
                         "Neighbors",
                         "/rest/ip/neighbor",
                         &["interface", "address", "mac-address", "identity", "version"],
@@ -382,7 +410,7 @@ impl MenuGroup {
                 ),
                 (
                     "RoMON",
-                    WinKind::generic(
+                    WinKind::generic_read_only(
                         "RoMON Neighbors",
                         "/rest/tool/romon/discover",
                         &["id", "cost", "hops", "path"],
@@ -656,7 +684,7 @@ pub fn render_window_body(
                 keys,
                 headers,
                 None,
-                Some(endpoint.as_str()),
+                (!kind.is_read_only()).then_some(endpoint.as_str()),
                 scratch,
                 out,
             );
@@ -1686,5 +1714,34 @@ mod tests {
         assert_eq!(body["name"], "operator");
         assert_eq!(body["group"], "read");
         assert!(matches!(refresh, WinKind::SystemUsers));
+    }
+
+    fn menu_item(group: MenuGroup, label: &str) -> WinKind {
+        group
+            .items()
+            .into_iter()
+            .find(|(name, _)| *name == label)
+            .map(|(_, kind)| kind)
+            .unwrap_or_else(|| panic!("menu item {label} not found"))
+    }
+
+    #[test]
+    fn generic_tables_are_removable_by_default() {
+        let kind = WinKind::generic("ARP List", "/rest/ip/arp", &[".id"], &["ID"]);
+        assert!(!kind.is_read_only());
+        assert!(!menu_item(MenuGroup::Ip, "ARP").is_read_only());
+    }
+
+    #[test]
+    fn print_only_tables_are_read_only() {
+        let kind = WinKind::generic_read_only(
+            "Neighbors",
+            "/rest/ip/neighbor",
+            &["interface"],
+            &["Interface"],
+        );
+        assert!(kind.is_read_only());
+        assert!(menu_item(MenuGroup::Ip, "Neighbors").is_read_only());
+        assert!(menu_item(MenuGroup::Tools, "RoMON").is_read_only());
     }
 }
