@@ -326,6 +326,33 @@ impl MenuGroup {
                         &["ID", "Name", "FIB", "Disabled"],
                     ),
                 ),
+                (
+                    "Rules",
+                    WinKind::generic(
+                        "Routing Rules",
+                        "/rest/routing/rule",
+                        &[
+                            ".id",
+                            "src-address",
+                            "dst-address",
+                            "interface",
+                            "action",
+                            "table",
+                            "disabled",
+                            "comment",
+                        ],
+                        &[
+                            "ID",
+                            "Src. Address",
+                            "Dst. Address",
+                            "Interface",
+                            "Action",
+                            "Table",
+                            "Disabled",
+                            "Comment",
+                        ],
+                    ),
+                ),
             ],
             Self::System => vec![
                 ("License (MIT)", WinKind::SystemLicense),
