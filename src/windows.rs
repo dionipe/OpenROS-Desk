@@ -1023,6 +1023,31 @@ impl MenuGroup {
                     ),
                 ),
                 (
+                    "Logging Action",
+                    WinKind::generic(
+                        "Logging Actions",
+                        "/rest/system/logging/action",
+                        &[
+                            ".id",
+                            "name",
+                            "target",
+                            "memory-lines",
+                            "remote",
+                            "remote-port",
+                            "comment",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "Target",
+                            "Memory Lines",
+                            "Remote",
+                            "Remote Port",
+                            "Comment",
+                        ],
+                    ),
+                ),
+                (
                     "Packages",
                     WinKind::generic(
                         "Package List",
