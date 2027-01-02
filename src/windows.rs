@@ -221,6 +221,24 @@ impl MenuGroup {
                     ),
                 ),
                 (
+                    "DHCP Option",
+                    WinKind::generic(
+                        "DHCP Options",
+                        "/rest/ip/dhcp-server/option",
+                        &[".id", "name", "code", "value", "force", "comment"],
+                        &["ID", "Name", "Code", "Value", "Force", "Comment"],
+                    ),
+                ),
+                (
+                    "DHCP Option Sets",
+                    WinKind::generic(
+                        "DHCP Option Sets",
+                        "/rest/ip/dhcp-server/option/sets",
+                        &[".id", "name", "options", "comment"],
+                        &["ID", "Name", "Options", "Comment"],
+                    ),
+                ),
+                (
                     "DNS",
                     WinKind::generic(
                         "DNS Static",
