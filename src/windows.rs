@@ -31,6 +31,8 @@ pub enum WinKind {
         endpoint: String,
         keys: Vec<&'static str>,
         headers: Vec<&'static str>,
+        /// Print-only table: no Remove button.
+        read_only: bool,
     },
 }
 
@@ -46,7 +48,33 @@ impl WinKind {
             endpoint: endpoint.to_string(),
             keys: keys.to_vec(),
             headers: headers.to_vec(),
+            read_only: false,
         }
+    }
+
+    /// Generic table whose rows cannot be removed (print-only menus
+    /// such as Pool Used), so no Remove button is shown.
+    pub fn generic_read_only(
+        title: &str,
+        endpoint: &str,
+        keys: &'static [&'static str],
+        headers: &'static [&'static str],
+    ) -> Self {
+        let mut kind = Self::generic(title, endpoint, keys, headers);
+        if let Self::Generic { read_only, .. } = &mut kind {
+            *read_only = true;
+        }
+        kind
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Generic {
+                read_only: true,
+                ..
+            }
+        )
     }
 
     pub fn title(&self) -> String {
@@ -198,8 +226,35 @@ impl MenuGroup {
                     WinKind::generic(
                         "IP Pool",
                         "/rest/ip/pool",
-                        &[".id", "name", "ranges", "comment"],
-                        &["ID", "Name", "Ranges", "Comment"],
+                        &[
+                            ".id",
+                            "name",
+                            "ranges",
+                            "next-pool",
+                            "used",
+                            "total",
+                            "available",
+                            "comment",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "Ranges",
+                            "Next Pool",
+                            "Used",
+                            "Total",
+                            "Available",
+                            "Comment",
+                        ],
+                    ),
+                ),
+                (
+                    "Pool Used",
+                    WinKind::generic_read_only(
+                        "IP Pool Used",
+                        "/rest/ip/pool/used",
+                        &[".id", "pool", "address", "owner", "info"],
+                        &["ID", "Pool", "Address", "Owner", "Info"],
                     ),
                 ),
                 ("Routes", WinKind::IpRoutes),
@@ -656,7 +711,7 @@ pub fn render_window_body(
                 keys,
                 headers,
                 None,
-                Some(endpoint.as_str()),
+                (!kind.is_read_only()).then_some(endpoint.as_str()),
                 scratch,
                 out,
             );
