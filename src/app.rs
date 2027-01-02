@@ -1256,6 +1256,36 @@ impl OpenRosDeskApp {
                     leaf(ui, "Quick Set", WinKind::Dashboard);
                     leaf(
                         ui,
+                        "PPPoE Client",
+                        WinKind::generic(
+                            "PPPoE Client",
+                            "/rest/interface/pppoe-client",
+                            &[
+                                ".id",
+                                "name",
+                                "interface",
+                                "user",
+                                "profile",
+                                "add-default-route",
+                                "use-peer-dns",
+                                "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Interface",
+                                "User",
+                                "Profile",
+                                "Add Default Route",
+                                "Use Peer DNS",
+                                "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
                         "User Manager",
                         WinKind::generic(
                             "User Manager",
