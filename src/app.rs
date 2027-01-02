@@ -1326,6 +1326,72 @@ impl OpenRosDeskApp {
                     leaf(ui, "New Terminal", WinKind::Terminal);
                     leaf(
                         ui,
+                        "PPPoE Server",
+                        WinKind::generic(
+                            "PPPoE Servers",
+                            "/rest/interface/pppoe-server/server",
+                            &[
+                                ".id",
+                                "service-name",
+                                "interface",
+                                "default-profile",
+                                "max-mtu",
+                                "max-mru",
+                                "authentication",
+                                "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID",
+                                "Service Name",
+                                "Interface",
+                                "Default Profile",
+                                "Max MTU",
+                                "Max MRU",
+                                "Authentication",
+                                "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "OpenVPN Server",
+                        WinKind::generic(
+                            "OpenVPN Servers",
+                            "/rest/interface/ovpn-server/server",
+                            &[
+                                ".id",
+                                "name",
+                                "port",
+                                "mode",
+                                "protocol",
+                                "netmask",
+                                "default-profile",
+                                "certificate",
+                                "cipher",
+                                "auth",
+                                "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Port",
+                                "Mode",
+                                "Protocol",
+                                "Netmask",
+                                "Default Profile",
+                                "Certificate",
+                                "Cipher",
+                                "Auth",
+                                "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
                         "RADIUS",
                         WinKind::generic(
                             "RADIUS",
