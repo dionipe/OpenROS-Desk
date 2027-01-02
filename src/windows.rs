@@ -8,7 +8,9 @@ use egui_plot::{Bar, BarChart, Legend, Line, Plot, PlotPoints};
 use serde_json::{Value, json};
 
 use crate::mndp::format_uptime;
-use crate::telemetry::{TelemetryHistory, format_bps, format_bytes, parse_numeric_prefix};
+use crate::telemetry::{
+    TelemetryHistory, format_bps, format_bytes, format_packets, parse_numeric_prefix,
+};
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1143,9 +1145,22 @@ fn render_interfaces(
         .column(Column::auto().at_least(50.0))
         .column(Column::auto().at_least(80.0))
         .column(Column::auto().at_least(80.0))
+        .column(Column::auto().at_least(95.0))
+        .column(Column::auto().at_least(95.0))
         .column(Column::remainder().at_least(60.0))
         .header(22.0, |mut h| {
-            for t in ["Name", "Type", "MTU", "MAC", "State", "RX", "TX", "SFP"] {
+            for t in [
+                "Name",
+                "Type",
+                "MTU",
+                "MAC",
+                "State",
+                "RX",
+                "TX",
+                "RX Packets",
+                "TX Packets",
+                "SFP",
+            ] {
                 h.col(|ui| {
                     ui.strong(t);
                 });
@@ -1162,6 +1177,10 @@ fn render_interfaces(
                 let disabled = i.get("disabled").and_then(Value::as_bool).unwrap_or(false);
                 let rx_b = i.get("rx_bytes").and_then(Value::as_u64).unwrap_or(0);
                 let tx_b = i.get("tx_bytes").and_then(Value::as_u64).unwrap_or(0);
+                // Packet counters are optional so older servers that do not
+                // send them show "-" instead of a fabricated zero.
+                let rx_p = i.get("rx_packets").and_then(Value::as_u64);
+                let tx_p = i.get("tx_packets").and_then(Value::as_u64);
                 b.row(21.0, |mut row| {
                     row.col(|ui| {
                         ui.label(&name).on_hover_text(format!(
@@ -1199,6 +1218,22 @@ fn render_interfaces(
                     row.col(|ui| {
                         ui.label(
                             RichText::new(format_bps(tx_bps))
+                                .color(theme::ORANGE)
+                                .monospace()
+                                .size(11.5),
+                        );
+                    });
+                    row.col(|ui| {
+                        ui.label(
+                            RichText::new(rx_p.map(format_packets).unwrap_or_else(|| "-".into()))
+                                .color(theme::RX_CYAN)
+                                .monospace()
+                                .size(11.5),
+                        );
+                    });
+                    row.col(|ui| {
+                        ui.label(
+                            RichText::new(tx_p.map(format_packets).unwrap_or_else(|| "-".into()))
                                 .color(theme::ORANGE)
                                 .monospace()
                                 .size(11.5),
