@@ -111,7 +111,7 @@ impl WinKind {
     pub fn default_size(&self) -> [f32; 2] {
         match self {
             Self::Dashboard => [640.0, 480.0],
-            Self::Interfaces => [980.0, 340.0],
+            Self::Interfaces => [1080.0, 340.0],
             Self::Sfp(_) => [560.0, 350.0],
             Self::IpAddresses => [600.0, 310.0],
             Self::IpRoutes => [620.0, 310.0],
@@ -1469,6 +1469,13 @@ impl CrudModal {
 pub enum WinAction {
     Refresh(WinKind),
     OpenSfp(String),
+    /// Ask for confirmation before disabling an interface (anti-lockout).
+    RequestDisableInterface(String),
+    CancelDisableInterface,
+    SetInterfaceDisabled {
+        name: String,
+        disabled: bool,
+    },
     OpenModal(CrudModal),
     DeleteItem {
         endpoint: String,
@@ -1928,7 +1935,7 @@ fn render_interfaces(
         .column(Column::auto().at_least(75.0))
         .column(Column::auto().at_least(80.0))
         .column(Column::auto().at_least(80.0))
-        .column(Column::remainder().at_least(60.0))
+        .column(Column::remainder().at_least(150.0))
         .header(22.0, |mut h| {
             for t in [
                 "Name",
@@ -1944,7 +1951,7 @@ fn render_interfaces(
                 "TX Drop",
                 "RX Error",
                 "TX Error",
-                "SFP",
+                "Actions",
             ] {
                 h.col(|ui| {
                     ui.strong(t);
@@ -2045,9 +2052,31 @@ fn render_interfaces(
                         });
                     }
                     row.col(|ui| {
-                        if ui.small_button("DDM").clicked() {
-                            out.push(WinAction::OpenSfp(name.clone()));
-                        }
+                        ui.horizontal(|ui| {
+                            if ui.small_button("DDM").clicked() {
+                                out.push(WinAction::OpenSfp(name.clone()));
+                            }
+                            if !name.is_empty() {
+                                if disabled {
+                                    if ui
+                                        .small_button("Enable")
+                                        .on_hover_text("Enable this interface")
+                                        .clicked()
+                                    {
+                                        out.push(WinAction::SetInterfaceDisabled {
+                                            name: name.clone(),
+                                            disabled: false,
+                                        });
+                                    }
+                                } else if ui
+                                    .small_button("Disable")
+                                    .on_hover_text("Disable this interface (asks for confirmation)")
+                                    .clicked()
+                                {
+                                    out.push(WinAction::RequestDisableInterface(name.clone()));
+                                }
+                            }
+                        });
                     });
                 });
             }
@@ -2911,6 +2940,61 @@ pub fn modal_to_request(modal: &CrudModal) -> (&'static str, Value, WinKind, &'s
     }
 }
 
+/// Confirmation dialog shown before an interface is disabled. Disabling
+/// the interface the session runs over cuts off access to the router, so
+/// this is never a single click.
+pub fn render_disable_interface_confirm(ctx: &egui::Context, name: &str, out: &mut Vec<WinAction>) {
+    egui::Window::new("Disable Interface")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.set_min_width(360.0);
+            ui.label(
+                RichText::new(format!("Disable interface {name}?"))
+                    .strong()
+                    .size(14.0),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                "If this is the interface you are connected through, you will \
+                 lose access to the router until it is re-enabled from another \
+                 interface or locally.",
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    out.push(WinAction::CancelDisableInterface);
+                }
+                if ui
+                    .button(RichText::new("Disable").color(theme::ERR_RED).strong())
+                    .clicked()
+                {
+                    out.push(WinAction::SetInterfaceDisabled {
+                        name: name.to_string(),
+                        disabled: true,
+                    });
+                }
+            });
+        });
+}
+
+/// REST request for interface enable/disable. The overview payload has no
+/// `.id` for interfaces, so the interface name is sent as `.id`; the
+/// server resolves it against the interface list by name.
+pub fn interface_toggle_request(name: &str, disabled: bool) -> (&'static str, Value, String) {
+    let (path, verb) = if disabled {
+        ("/rest/interface/disable", "disabled")
+    } else {
+        ("/rest/interface/enable", "enabled")
+    };
+    (
+        path,
+        json!({ ".id": name }),
+        format!("Interface {name} {verb}."),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3185,5 +3269,21 @@ mod tests {
         }
         assert_eq!(ping_command("1.1.1.1", 4, 56, "ether1 count=99"), None);
         assert_eq!(traceroute_command("1.1.1.1", 15, "-i"), None);
+    }
+
+    #[test]
+    fn disable_request_targets_interface_by_name() {
+        let (path, body, msg) = interface_toggle_request("ether1", true);
+        assert_eq!(path, "/rest/interface/disable");
+        assert_eq!(body, json!({ ".id": "ether1" }));
+        assert_eq!(msg, "Interface ether1 disabled.");
+    }
+
+    #[test]
+    fn enable_request_targets_interface_by_name() {
+        let (path, body, msg) = interface_toggle_request("bridge-local", false);
+        assert_eq!(path, "/rest/interface/enable");
+        assert_eq!(body, json!({ ".id": "bridge-local" }));
+        assert_eq!(msg, "Interface bridge-local enabled.");
     }
 }

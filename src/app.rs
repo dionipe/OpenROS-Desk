@@ -15,8 +15,9 @@ use crate::store::{DeskStore, SavedRouter};
 use crate::telemetry::{TelemetryHistory, parse_sfp_monitor};
 use crate::theme;
 use crate::windows::{
-    CrudModal, CveFilter, MenuGroup, RouterData, UiScratch, WinAction, WinKind, modal_to_request,
-    ping_command, render_crud_modal, render_window_body, traceroute_command,
+    CrudModal, CveFilter, MenuGroup, RouterData, UiScratch, WinAction, WinKind,
+    interface_toggle_request, modal_to_request, ping_command, render_crud_modal,
+    render_disable_interface_confirm, render_window_body, traceroute_command,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +167,7 @@ pub struct OpenRosDeskApp {
     active_flyout: Option<(MenuGroup, f32)>,
     active_modal: Option<CrudModal>,
     safe_mode_dialog: Option<SafeModeDialog>,
+    pending_disable_interface: Option<String>,
     status_msg: Option<(String, bool)>,
     busy: bool,
     auto_poll: bool,
@@ -225,6 +227,7 @@ impl OpenRosDeskApp {
             active_flyout: None,
             active_modal: None,
             safe_mode_dialog: None,
+            pending_disable_interface: None,
             status_msg: None,
             busy: false,
             auto_poll: true,
@@ -602,6 +605,26 @@ impl OpenRosDeskApp {
                 }
                 WinAction::OpenModal(m) => self.active_modal = Some(m),
                 WinAction::CloseModal => self.active_modal = None,
+                WinAction::RequestDisableInterface(name) => {
+                    self.pending_disable_interface = Some(name);
+                }
+                WinAction::CancelDisableInterface => self.pending_disable_interface = None,
+                WinAction::SetInterfaceDisabled { name, disabled } => {
+                    self.pending_disable_interface = None;
+                    if let Some(client) = self.client.clone() {
+                        let (path, body, ok_msg) = interface_toggle_request(&name, disabled);
+                        let tx = self.tx.clone();
+                        self.busy = true;
+                        thread::spawn(move || {
+                            let res = client.post_json(path, &body);
+                            let _ = tx.send(BgEvent::Action {
+                                ok_msg,
+                                refresh: WinKind::Interfaces,
+                                res,
+                            });
+                        });
+                    }
+                }
                 WinAction::SubmitModal(m) => {
                     self.active_modal = None;
                     if let Some(client) = self.client.clone() {
@@ -857,6 +880,7 @@ impl OpenRosDeskApp {
         self.active_flyout = None;
         self.active_modal = None;
         self.safe_mode_dialog = None;
+        self.pending_disable_interface = None;
         self.data.clear();
         self.telemetry.clear();
         self.chart_iface.clear();
@@ -2013,6 +2037,10 @@ impl OpenRosDeskApp {
         }
 
         self.render_safe_mode_dialog(ctx);
+
+        if let Some(name) = self.pending_disable_interface.clone() {
+            render_disable_interface_confirm(ctx, &name, &mut pending_actions);
+        }
 
         if !pending_actions.is_empty() {
             self.handle_actions(pending_actions);
