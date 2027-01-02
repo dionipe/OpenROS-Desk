@@ -16,7 +16,7 @@ use crate::telemetry::{TelemetryHistory, parse_sfp_monitor};
 use crate::theme;
 use crate::windows::{
     CrudModal, CveFilter, MenuGroup, RouterData, UiScratch, WinAction, WinKind, modal_to_request,
-    render_crud_modal, render_window_body,
+    ping_command, render_crud_modal, render_window_body, traceroute_command,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +42,7 @@ enum BgEvent {
         res: Result<Value, RequestError>,
     },
     Ping(Result<Value, RequestError>),
+    Traceroute(Result<Value, RequestError>),
     Action {
         ok_msg: String,
         refresh: WinKind,
@@ -115,7 +116,14 @@ pub struct OpenRosDeskApp {
     term_input: String,
     term_history: Vec<(String, String, bool)>,
     ping_target: String,
+    ping_count: u32,
+    ping_size: u32,
+    ping_interface: String,
     ping_output: String,
+    traceroute_target: String,
+    traceroute_max_hops: u32,
+    traceroute_interface: String,
+    traceroute_output: String,
 
     connect_rx: Option<Receiver<Result<(RouterClient, Value), RequestError>>>,
 }
@@ -162,7 +170,14 @@ impl OpenRosDeskApp {
             term_input: String::new(),
             term_history: Vec::new(),
             ping_target: "1.1.1.1".into(),
+            ping_count: 4,
+            ping_size: 56,
+            ping_interface: String::new(),
             ping_output: String::new(),
+            traceroute_target: "1.1.1.1".into(),
+            traceroute_max_hops: 15,
+            traceroute_interface: String::new(),
+            traceroute_output: String::new(),
             connect_rx: None,
         }
     }
@@ -408,6 +423,16 @@ impl OpenRosDeskApp {
                     }
                     Err(e) => self.ping_output = format!("Error: {e}"),
                 },
+                BgEvent::Traceroute(res) => match res {
+                    Ok(v) => {
+                        self.traceroute_output = v
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                    }
+                    Err(e) => self.traceroute_output = format!("Error: {e}"),
+                },
                 BgEvent::Action {
                     ok_msg,
                     refresh,
@@ -449,7 +474,7 @@ impl OpenRosDeskApp {
         self.last_poll = Instant::now();
         thread::spawn(move || {
             let ev = match &kind_owned {
-                WinKind::Dashboard | WinKind::Interfaces => {
+                WinKind::Dashboard | WinKind::Interfaces | WinKind::Ping | WinKind::Traceroute => {
                     BgEvent::Overview(client.get_json("/rest/webfig/overview"))
                 }
                 WinKind::Sfp(iface) => {
@@ -491,7 +516,7 @@ impl OpenRosDeskApp {
                         res: client.get_json(&url),
                     }
                 }
-                WinKind::Terminal | WinKind::Ping => return,
+                WinKind::Terminal => return,
             };
             let _ = tx.send(ev);
         });
@@ -552,15 +577,42 @@ impl OpenRosDeskApp {
                         });
                     }
                 }
-                WinAction::RunPing(target) => {
+                WinAction::RunPing {
+                    target,
+                    count,
+                    size,
+                    interface,
+                } => {
+                    let Some(cmd) = ping_command(&target, count, size, &interface) else {
+                        self.ping_output = "Target/interface tidak valid.".into();
+                        continue;
+                    };
                     if let Some(client) = self.client.clone() {
                         let tx = self.tx.clone();
                         self.busy = true;
                         self.ping_output = format!("Running ping to {target}...");
-                        let cmd = format!("/tool ping count=4 address={target}");
                         thread::spawn(move || {
                             let res = client.post_json("/rest/exec", &json!({ "command": cmd }));
                             let _ = tx.send(BgEvent::Ping(res));
+                        });
+                    }
+                }
+                WinAction::RunTraceroute {
+                    target,
+                    max_hops,
+                    interface,
+                } => {
+                    let Some(cmd) = traceroute_command(&target, max_hops, &interface) else {
+                        self.traceroute_output = "Target/interface tidak valid.".into();
+                        continue;
+                    };
+                    if let Some(client) = self.client.clone() {
+                        let tx = self.tx.clone();
+                        self.busy = true;
+                        self.traceroute_output = format!("Running traceroute to {target}...");
+                        thread::spawn(move || {
+                            let res = client.post_json("/rest/exec", &json!({ "command": cmd }));
+                            let _ = tx.send(BgEvent::Traceroute(res));
                         });
                     }
                 }
@@ -590,6 +642,7 @@ impl OpenRosDeskApp {
         self.chart_iface.clear();
         self.term_history.clear();
         self.ping_output.clear();
+        self.traceroute_output.clear();
         self.status_msg = None;
         self.busy = false;
     }
@@ -1412,7 +1465,14 @@ impl OpenRosDeskApp {
                     term_input: &mut self.term_input,
                     term_history: &self.term_history,
                     ping_target: &mut self.ping_target,
+                    ping_count: &mut self.ping_count,
+                    ping_size: &mut self.ping_size,
+                    ping_interface: &mut self.ping_interface,
                     ping_output: &self.ping_output,
+                    traceroute_target: &mut self.traceroute_target,
+                    traceroute_max_hops: &mut self.traceroute_max_hops,
+                    traceroute_interface: &mut self.traceroute_interface,
+                    traceroute_output: &self.traceroute_output,
                     cve_filter: &mut self.cve_filter,
                     cve_layer: &mut self.cve_layer,
                     busy: self.busy,
