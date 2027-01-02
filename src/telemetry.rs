@@ -142,6 +142,20 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Format a packet counter with thousands separators, keeping the exact
+/// value (unlike the scaled byte/rate formatters above).
+pub fn format_packets(packets: u64) -> String {
+    let digits = packets.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Extract structured key-value fields from `/rest/exec` output of
 /// `/interface ethernet monitor <iface>`.
 pub fn parse_sfp_monitor(resp: &Value) -> BTreeMap<String, String> {
@@ -249,5 +263,8 @@ mod tests {
         );
         assert_eq!(format_bps(1_500_000.0), "1.50 Mbps");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MiB");
+        assert_eq!(format_packets(0), "0");
+        assert_eq!(format_packets(999), "999");
+        assert_eq!(format_packets(1_234_567), "1,234,567");
     }
 }
