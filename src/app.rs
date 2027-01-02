@@ -1277,6 +1277,44 @@ impl OpenRosDeskApp {
                     );
                     leaf(
                         ui,
+                        "WireGuard Peers",
+                        WinKind::generic(
+                            "WireGuard Peers",
+                            "/rest/interface/wireguard/peers",
+                            &[
+                                ".id",
+                                "name",
+                                "interface",
+                                "allowed-address",
+                                "endpoint-address",
+                                "endpoint-port",
+                                "current-endpoint-address",
+                                "last-handshake",
+                                "rx",
+                                "tx",
+                                "disabled",
+                                "comment",
+                                "public-key",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Interface",
+                                "Allowed Address",
+                                "Endpoint",
+                                "Endpoint Port",
+                                "Current Endpoint",
+                                "Last Handshake",
+                                "RX",
+                                "TX",
+                                "Disabled",
+                                "Comment",
+                                "Public Key",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
                         "Bridge",
                         WinKind::generic(
                             "Bridge",
