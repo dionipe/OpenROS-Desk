@@ -1264,6 +1264,34 @@ impl OpenRosDeskApp {
                             &["ID", "Username", "Profile", "Shared Users"],
                         ),
                     );
+                    leaf(
+                        ui,
+                        "LTE APN",
+                        WinKind::generic(
+                            "LTE APN Profiles",
+                            "/rest/interface/lte/apn",
+                            &[
+                                ".id",
+                                "name",
+                                "apn",
+                                "ip-type",
+                                "authentication",
+                                "user",
+                                "use-peer-dns",
+                                "add-default-route",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "APN",
+                                "IP Type",
+                                "Authentication",
+                                "User",
+                                "Peer DNS",
+                                "Default Route",
+                            ],
+                        ),
+                    );
                     leaf(ui, "Interfaces", WinKind::Interfaces);
                     leaf(
                         ui,
