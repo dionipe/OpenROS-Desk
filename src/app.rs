@@ -1345,6 +1345,64 @@ impl OpenRosDeskApp {
                             &["ID", "Name", "Tag", "Interface", "Status"],
                         ),
                     );
+                    leaf(
+                        ui,
+                        "VXLAN",
+                        WinKind::generic(
+                            "VXLAN Interfaces",
+                            "/rest/interface/vxlan",
+                            &[
+                                ".id",
+                                "name",
+                                "vni",
+                                "port",
+                                "local-address",
+                                "remote-address",
+                                "interface",
+                                "mtu",
+                                "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "VNI",
+                                "Port",
+                                "Local Address",
+                                "Remote Address",
+                                "Interface",
+                                "MTU",
+                                "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
+                    leaf(
+                        ui,
+                        "MACVLAN",
+                        WinKind::generic(
+                            "MACVLAN Interfaces",
+                            "/rest/interface/macvlan",
+                            &[
+                                ".id",
+                                "name",
+                                "interface",
+                                "mode",
+                                "mtu",
+                                "disabled",
+                                "comment",
+                            ],
+                            &[
+                                "ID",
+                                "Name",
+                                "Interface",
+                                "Mode",
+                                "MTU",
+                                "Disabled",
+                                "Comment",
+                            ],
+                        ),
+                    );
                 });
             });
         let sidebar_right = side_resp.response.rect.max.x;
