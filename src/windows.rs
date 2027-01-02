@@ -28,6 +28,7 @@ pub enum WinKind {
     Terminal,
     Ping,
     Traceroute,
+    Torch,
     Security,
     /// Dynamic RouterOS REST table for any menu item in the WinBox 4 tree.
     Generic {
@@ -111,6 +112,7 @@ impl WinKind {
             Self::Terminal => "Terminal".into(),
             Self::Ping => "Ping".into(),
             Self::Traceroute => "Traceroute".into(),
+            Self::Torch => "Torch".into(),
             Self::Security => "Security CVE/KEV".into(),
             Self::Generic { title, .. } => title.clone(),
         }
@@ -138,6 +140,7 @@ impl WinKind {
             Self::Terminal => [650.0, 360.0],
             Self::Ping => [560.0, 340.0],
             Self::Traceroute => [560.0, 340.0],
+            Self::Torch => [880.0, 430.0],
             Self::Security => [780.0, 500.0],
             Self::Generic { .. } => [640.0, 320.0],
         }
@@ -1342,6 +1345,7 @@ impl MenuGroup {
             Self::Tools => vec![
                 ("Ping", WinKind::Ping),
                 ("Traceroute", WinKind::Traceroute),
+                ("Torch", WinKind::Torch),
                 (
                     "Netwatch",
                     WinKind::generic(
@@ -1539,6 +1543,11 @@ pub enum WinAction {
         max_hops: u32,
         interface: String,
     },
+    RunTorch {
+        command: String,
+        interface: String,
+        duration: u32,
+    },
     RunCveScan,
 }
 
@@ -1578,6 +1587,14 @@ pub struct UiScratch<'a> {
     pub traceroute_max_hops: &'a mut u32,
     pub traceroute_interface: &'a mut String,
     pub traceroute_output: &'a str,
+    pub torch_interface: &'a mut String,
+    pub torch_duration: &'a mut u32,
+    pub torch_protocol: &'a mut String,
+    pub torch_port: &'a mut String,
+    pub torch_src: &'a mut String,
+    pub torch_dst: &'a mut String,
+    pub torch_rows: &'a [Value],
+    pub torch_status: &'a str,
     pub cve_filter: &'a mut CveFilter,
     pub cve_layer: &'a mut String,
     pub busy: bool,
@@ -1773,6 +1790,7 @@ pub fn render_window_body(
         WinKind::Terminal => render_terminal(ui, scratch, out),
         WinKind::Ping => render_ping(ui, data, scratch, out),
         WinKind::Traceroute => render_traceroute(ui, data, scratch, out),
+        WinKind::Torch => render_torch(ui, data, scratch, out),
         WinKind::Security => render_security(ui, data, scratch, out),
         WinKind::Generic {
             endpoint,
@@ -2661,6 +2679,306 @@ fn render_traceroute(
             ui.monospace(scratch.traceroute_output);
         }
     });
+}
+
+/// Interface names come from the overview dropdown, never free text, but
+/// they are interpolated into an exec command string, so validate again:
+/// no whitespace, `=`, quotes, brackets, or other metacharacters.
+/// `<pppoe-...>` style dynamic names stay allowed.
+fn valid_torch_interface(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '<')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '<' | '>'))
+}
+
+/// Optional src/dst filter: `[!]IP[/prefix]` for IPv4 or IPv6. The engine
+/// silently ignores a filter it cannot parse, so reject anything that is
+/// not exactly that shape instead of sending a filter that does nothing.
+/// A non-inverted `/0` matches everything and is likewise ignored by the
+/// engine, so it is rejected too.
+fn valid_torch_address_filter(raw: &str) -> bool {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return true;
+    }
+    let (inverted, body) = match raw.strip_prefix('!') {
+        Some(rest) => (true, rest),
+        None => (false, raw),
+    };
+    let (ip, prefix) = match body.split_once('/') {
+        Some((ip, prefix)) => (ip, Some(prefix)),
+        None => (body, None),
+    };
+    let max_prefix = if ip.parse::<std::net::Ipv4Addr>().is_ok() {
+        32
+    } else if ip.parse::<std::net::Ipv6Addr>().is_ok() {
+        128
+    } else {
+        return false;
+    };
+    match prefix {
+        None => true,
+        Some(p) => {
+            !p.is_empty()
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && p.parse::<u32>()
+                    .is_ok_and(|p| p <= max_prefix && (p > 0 || inverted))
+        }
+    }
+}
+
+/// Optional port filter: empty, or a plain decimal port 1..=65535.
+fn valid_torch_port(raw: &str) -> bool {
+    let raw = raw.trim();
+    raw.is_empty()
+        || (raw.bytes().all(|b| b.is_ascii_digit())
+            && raw.parse::<u32>().is_ok_and(|p| (1..=65535).contains(&p)))
+}
+
+const TORCH_PROTOCOLS: &[&str] = &[
+    "any", "tcp", "udp", "icmp", "icmpv6", "gre", "esp", "ospf", "igmp",
+];
+
+/// Build the exec command for torch. The engine clamps duration to
+/// 1..=10 seconds; clamp here too so the UI and server agree. Filters
+/// left empty (or protocol "any") are omitted. Returns `None` for an
+/// invalid interface, protocol, port, or address filter.
+#[allow(clippy::too_many_arguments)]
+pub fn torch_command(
+    interface: &str,
+    duration: u32,
+    protocol: &str,
+    port: &str,
+    src: &str,
+    dst: &str,
+) -> Option<String> {
+    let interface = interface.trim();
+    if !valid_torch_interface(interface) {
+        return None;
+    }
+    let protocol = protocol.trim().to_ascii_lowercase();
+    if !TORCH_PROTOCOLS.contains(&protocol.as_str()) {
+        return None;
+    }
+    if !valid_torch_port(port)
+        || !valid_torch_address_filter(src)
+        || !valid_torch_address_filter(dst)
+    {
+        return None;
+    }
+    let mut cmd = format!(
+        "/tool torch interface={interface} duration={}",
+        duration.clamp(1, 10)
+    );
+    if protocol != "any" {
+        cmd.push_str(&format!(" protocol={protocol}"));
+    }
+    let port = port.trim();
+    if !port.is_empty() {
+        cmd.push_str(&format!(" port={port}"));
+    }
+    let src = src.trim();
+    if !src.is_empty() {
+        cmd.push_str(&format!(" src-address={src}"));
+    }
+    let dst = dst.trim();
+    if !dst.is_empty() {
+        cmd.push_str(&format!(" dst-address={dst}"));
+    }
+    Some(cmd)
+}
+
+fn render_torch(
+    ui: &mut Ui,
+    data: &RouterData,
+    scratch: &mut UiScratch<'_>,
+    out: &mut Vec<WinAction>,
+) {
+    let iface_names: Vec<String> = data
+        .overview
+        .as_ref()
+        .and_then(|v| v.get("interfaces"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|i| i.get("name").and_then(Value::as_str).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    if scratch.torch_interface.is_empty()
+        && let Some(first) = iface_names
+            .iter()
+            .find(|n| n.as_str() == "ether1")
+            .or_else(|| iface_names.first())
+    {
+        *scratch.torch_interface = first.clone();
+    }
+
+    ui.horizontal(|ui| {
+        ui.label("Interface:");
+        egui::ComboBox::from_id_salt("wb_torch_iface")
+            .selected_text(if scratch.torch_interface.is_empty() {
+                "(none)"
+            } else {
+                scratch.torch_interface.as_str()
+            })
+            .show_ui(ui, |ui| {
+                for name in &iface_names {
+                    ui.selectable_value(scratch.torch_interface, name.clone(), name);
+                }
+            });
+        ui.label("Duration (s):");
+        ui.add(egui::DragValue::new(scratch.torch_duration).range(1..=10));
+        ui.label("Protocol:");
+        egui::ComboBox::from_id_salt("wb_torch_proto")
+            .selected_text(scratch.torch_protocol.as_str())
+            .show_ui(ui, |ui| {
+                for proto in TORCH_PROTOCOLS {
+                    ui.selectable_value(scratch.torch_protocol, (*proto).to_string(), *proto);
+                }
+            });
+        ui.label("Port:");
+        ui.add(
+            egui::TextEdit::singleline(scratch.torch_port)
+                .hint_text("any")
+                .desired_width(56.0),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label("Src. Address:");
+        ui.add(
+            egui::TextEdit::singleline(scratch.torch_src)
+                .hint_text("any")
+                .desired_width(170.0),
+        );
+        ui.label("Dst. Address:");
+        ui.add(
+            egui::TextEdit::singleline(scratch.torch_dst)
+                .hint_text("any")
+                .desired_width(170.0),
+        );
+        let command = torch_command(
+            scratch.torch_interface,
+            *scratch.torch_duration,
+            scratch.torch_protocol,
+            scratch.torch_port,
+            scratch.torch_src,
+            scratch.torch_dst,
+        );
+        if ui
+            .add_enabled(
+                !scratch.busy && command.is_some(),
+                egui::Button::new("Start"),
+            )
+            .clicked()
+            && let Some(command) = command
+        {
+            out.push(WinAction::RunTorch {
+                command,
+                interface: scratch.torch_interface.clone(),
+                duration: (*scratch.torch_duration).clamp(1, 10),
+            });
+        }
+    });
+    if iface_names.is_empty() {
+        ui.colored_label(
+            theme::MUTED,
+            "Daftar interface belum termuat; tunggu overview atau klik Refresh.",
+        );
+    } else if !valid_torch_port(scratch.torch_port) {
+        ui.colored_label(theme::WARN_AMBER, "Port harus 1-65535 atau kosong.");
+    } else if !valid_torch_address_filter(scratch.torch_src)
+        || !valid_torch_address_filter(scratch.torch_dst)
+    {
+        ui.colored_label(
+            theme::WARN_AMBER,
+            "Filter alamat harus IP atau IP/prefix (boleh diawali !) atau kosong.",
+        );
+    } else if !scratch.torch_status.is_empty() {
+        ui.colored_label(theme::MUTED, scratch.torch_status);
+    }
+    ui.separator();
+
+    if scratch.torch_rows.is_empty() {
+        ui.colored_label(
+            theme::MUTED,
+            "Pilih interface lalu klik Start; sampling berjalan selama duration.",
+        );
+        return;
+    }
+    TableBuilder::new(ui)
+        .striped(true)
+        .resizable(true)
+        .column(Column::auto().at_least(72.0))
+        .column(Column::auto().at_least(56.0))
+        .column(Column::auto().at_least(150.0))
+        .column(Column::auto().at_least(150.0))
+        .column(Column::auto().at_least(46.0))
+        .column(Column::auto().at_least(46.0))
+        .column(Column::auto().at_least(82.0))
+        .column(Column::auto().at_least(82.0))
+        .column(Column::auto().at_least(58.0))
+        .column(Column::remainder().at_least(58.0))
+        .header(22.0, |mut h| {
+            for t in [
+                "MAC Proto",
+                "Proto",
+                "Src. Address",
+                "Dst. Address",
+                "VLAN",
+                "DSCP",
+                "TX",
+                "RX",
+                "TX pps",
+                "RX pps",
+            ] {
+                h.col(|ui| {
+                    ui.strong(t);
+                });
+            }
+        })
+        .body(|mut b| {
+            for r in scratch.torch_rows {
+                b.row(21.0, |mut row| {
+                    row.col(|ui| {
+                        ui.label(json_str(r, "mac-protocol"));
+                    });
+                    row.col(|ui| {
+                        ui.label(json_str(r, "protocol"));
+                    });
+                    row.col(|ui| {
+                        ui.monospace(json_str(r, "src-address"));
+                    });
+                    row.col(|ui| {
+                        ui.monospace(json_str(r, "dst-address"));
+                    });
+                    row.col(|ui| {
+                        ui.monospace(json_str(r, "vlan"));
+                    });
+                    row.col(|ui| {
+                        ui.monospace(json_str(r, "dscp"));
+                    });
+                    row.col(|ui| {
+                        ui.label(format_bps(json_str(r, "tx").parse::<f64>().unwrap_or(0.0)));
+                    });
+                    row.col(|ui| {
+                        ui.label(format_bps(json_str(r, "rx").parse::<f64>().unwrap_or(0.0)));
+                    });
+                    row.col(|ui| {
+                        ui.monospace(json_str(r, "tx-packets"));
+                    });
+                    row.col(|ui| {
+                        ui.monospace(json_str(r, "rx-packets"));
+                    });
+                });
+            }
+        });
 }
 
 fn render_license(ui: &mut Ui, data: &RouterData, out: &mut Vec<WinAction>) {
@@ -3631,6 +3949,67 @@ mod tests {
         assert_eq!(row_disabled(&json!({ "disabled": "no" })), Some(false));
         assert_eq!(row_disabled(&json!({ "disabled": true })), Some(true));
         assert_eq!(row_disabled(&json!({ "name": "x" })), None);
+    }
+
+    #[test]
+    fn torch_command_includes_filters() {
+        assert_eq!(
+            torch_command("ether1", 3, "tcp", "443", "192.168.88.0/24", "!10.0.0.1").as_deref(),
+            Some(
+                "/tool torch interface=ether1 duration=3 protocol=tcp port=443 \
+                 src-address=192.168.88.0/24 dst-address=!10.0.0.1"
+            )
+        );
+        assert_eq!(
+            torch_command("bridge1", 2, "any", "", "", "").as_deref(),
+            Some("/tool torch interface=bridge1 duration=2")
+        );
+        assert_eq!(
+            torch_command("<pppoe-user1>", 5, "udp", "", "2001:db8::/32", "").as_deref(),
+            Some(
+                "/tool torch interface=<pppoe-user1> duration=5 protocol=udp src-address=2001:db8::/32"
+            )
+        );
+    }
+
+    #[test]
+    fn torch_command_clamps_duration() {
+        assert_eq!(
+            torch_command("ether1", 0, "any", "", "", "").as_deref(),
+            Some("/tool torch interface=ether1 duration=1")
+        );
+        assert_eq!(
+            torch_command("ether1", 99, "any", "", "", "").as_deref(),
+            Some("/tool torch interface=ether1 duration=10")
+        );
+    }
+
+    #[test]
+    fn torch_command_rejects_injection_and_bad_filters() {
+        for (iface, proto, port, src, dst) in [
+            ("", "any", "", "", ""),
+            ("ether1 duration=10", "any", "", "", ""),
+            ("ether1\"/system reboot", "any", "", "", ""),
+            ("ether1[find]", "any", "", "", ""),
+            ("-ether1", "any", "", "", ""),
+            ("ether1", "tcp port=443", "", "", ""),
+            ("ether1", "sctp", "", "", ""),
+            ("ether1", "any", "0", "", ""),
+            ("ether1", "any", "65536", "", ""),
+            ("ether1", "any", "443;reboot", "", ""),
+            ("ether1", "any", "", "192.168.88.1 port=443", ""),
+            ("ether1", "any", "", "192.168.88.0/33", ""),
+            ("ether1", "any", "", "0.0.0.0/0", ""),
+            ("ether1", "any", "", "example.com", ""),
+            ("ether1", "any", "", "", "2001:db8::/129"),
+            ("ether1", "any", "", "", "!"),
+        ] {
+            assert_eq!(
+                torch_command(iface, 3, proto, port, src, dst),
+                None,
+                "{iface:?} {proto:?} {port:?} {src:?} {dst:?} must be rejected"
+            );
+        }
     }
 }
 
