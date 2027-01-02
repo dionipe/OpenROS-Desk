@@ -42,6 +42,7 @@ enum BgEvent {
         res: Result<Value, RequestError>,
     },
     Ping(Result<Value, RequestError>),
+    Torch(Result<Value, RequestError>),
     Action {
         ok_msg: String,
         refresh: WinKind,
@@ -116,6 +117,14 @@ pub struct OpenRosDeskApp {
     term_history: Vec<(String, String, bool)>,
     ping_target: String,
     ping_output: String,
+    torch_interface: String,
+    torch_duration: u32,
+    torch_protocol: String,
+    torch_port: String,
+    torch_src: String,
+    torch_dst: String,
+    torch_rows: Vec<Value>,
+    torch_status: String,
 
     connect_rx: Option<Receiver<Result<(RouterClient, Value), RequestError>>>,
 }
@@ -163,6 +172,14 @@ impl OpenRosDeskApp {
             term_history: Vec::new(),
             ping_target: "1.1.1.1".into(),
             ping_output: String::new(),
+            torch_interface: String::new(),
+            torch_duration: 3,
+            torch_protocol: "any".into(),
+            torch_port: String::new(),
+            torch_src: String::new(),
+            torch_dst: String::new(),
+            torch_rows: Vec::new(),
+            torch_status: String::new(),
             connect_rx: None,
         }
     }
@@ -408,6 +425,34 @@ impl OpenRosDeskApp {
                     }
                     Err(e) => self.ping_output = format!("Error: {e}"),
                 },
+                BgEvent::Torch(res) => match res {
+                    Ok(v) => {
+                        self.torch_rows = v
+                            .get("rows")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default();
+                        let text = v.get("text").and_then(Value::as_str).unwrap_or("");
+                        let total = text
+                            .lines()
+                            .find(|l| l.starts_with("Total:"))
+                            .unwrap_or("")
+                            .to_string();
+                        self.torch_status = if self.torch_rows.is_empty() {
+                            "Tidak ada flow pada sampling ini; interface mungkin \
+                             tidak ada atau sedang tidak ada traffic."
+                                .into()
+                        } else if total.is_empty() {
+                            format!("{} flow", self.torch_rows.len())
+                        } else {
+                            total
+                        };
+                    }
+                    Err(e) => {
+                        self.torch_rows.clear();
+                        self.torch_status = format!("Error: {e}");
+                    }
+                },
                 BgEvent::Action {
                     ok_msg,
                     refresh,
@@ -449,7 +494,7 @@ impl OpenRosDeskApp {
         self.last_poll = Instant::now();
         thread::spawn(move || {
             let ev = match &kind_owned {
-                WinKind::Dashboard | WinKind::Interfaces => {
+                WinKind::Dashboard | WinKind::Interfaces | WinKind::Torch => {
                     BgEvent::Overview(client.get_json("/rest/webfig/overview"))
                 }
                 WinKind::Sfp(iface) => {
@@ -564,6 +609,23 @@ impl OpenRosDeskApp {
                         });
                     }
                 }
+                WinAction::RunTorch {
+                    command,
+                    interface,
+                    duration,
+                } => {
+                    if let Some(client) = self.client.clone() {
+                        let tx = self.tx.clone();
+                        self.busy = true;
+                        self.torch_status =
+                            format!("Sampling {interface} selama {duration} detik...");
+                        thread::spawn(move || {
+                            let res =
+                                client.post_json("/rest/exec", &json!({ "command": command }));
+                            let _ = tx.send(BgEvent::Torch(res));
+                        });
+                    }
+                }
                 WinAction::RunCveScan => {
                     if let Some(client) = self.client.clone() {
                         let tx = self.tx.clone();
@@ -590,6 +652,8 @@ impl OpenRosDeskApp {
         self.chart_iface.clear();
         self.term_history.clear();
         self.ping_output.clear();
+        self.torch_rows.clear();
+        self.torch_status.clear();
         self.status_msg = None;
         self.busy = false;
     }
@@ -1413,6 +1477,14 @@ impl OpenRosDeskApp {
                     term_history: &self.term_history,
                     ping_target: &mut self.ping_target,
                     ping_output: &self.ping_output,
+                    torch_interface: &mut self.torch_interface,
+                    torch_duration: &mut self.torch_duration,
+                    torch_protocol: &mut self.torch_protocol,
+                    torch_port: &mut self.torch_port,
+                    torch_src: &mut self.torch_src,
+                    torch_dst: &mut self.torch_dst,
+                    torch_rows: &self.torch_rows,
+                    torch_status: &self.torch_status,
                     cve_filter: &mut self.cve_filter,
                     cve_layer: &mut self.cve_layer,
                     busy: self.busy,
