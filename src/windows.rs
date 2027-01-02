@@ -185,6 +185,31 @@ impl MenuGroup {
                     ),
                 ),
                 (
+                    "DHCP Lease",
+                    WinKind::generic(
+                        "DHCP Server Leases",
+                        "/rest/ip/dhcp-server/lease",
+                        &[
+                            ".id",
+                            "address",
+                            "mac-address",
+                            "host-name",
+                            "server",
+                            "status",
+                            "dynamic",
+                        ],
+                        &[
+                            "ID",
+                            "Address",
+                            "MAC Address",
+                            "Host Name",
+                            "Server",
+                            "Status",
+                            "Dynamic",
+                        ],
+                    ),
+                ),
+                (
                     "DNS",
                     WinKind::generic(
                         "DNS Static",
