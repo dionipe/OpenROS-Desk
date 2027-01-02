@@ -25,6 +25,73 @@ enum LauncherTab {
     Neighbors,
 }
 
+/// Safe Mode operation sent to the router through `POST /rest/exec`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SafeModeAction {
+    Take,
+    Release,
+    Rollback,
+}
+
+impl SafeModeAction {
+    fn command(self) -> &'static str {
+        match self {
+            Self::Take => "safe-mode take",
+            Self::Release => "safe-mode release",
+            Self::Rollback => "safe-mode rollback",
+        }
+    }
+
+    fn ok_msg(self) -> &'static str {
+        match self {
+            Self::Take => "Safe Mode is active.",
+            Self::Release => "Safe Mode released; changes saved.",
+            Self::Rollback => "Safe Mode rolled back; changes discarded.",
+        }
+    }
+}
+
+/// Confirmation dialog shown from the Safe Mode top-bar button.
+///
+/// Rollback always passes through `ConfirmRollback` as a second step;
+/// the `Active` dialog itself never runs a rollback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SafeModeDialog {
+    Take,
+    Active,
+    ConfirmRollback,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SafeModeChoice {
+    ConfirmTake,
+    Release,
+    AskRollback,
+    ConfirmRollback,
+    Cancel,
+}
+
+/// Apply a dialog choice, returning the next dialog (if any) and the
+/// action to run (if any). Choices that do not belong to the current
+/// dialog are ignored and leave the dialog open.
+fn safe_mode_transition(
+    dialog: SafeModeDialog,
+    choice: SafeModeChoice,
+) -> (Option<SafeModeDialog>, Option<SafeModeAction>) {
+    match (dialog, choice) {
+        (_, SafeModeChoice::Cancel) => (None, None),
+        (SafeModeDialog::Take, SafeModeChoice::ConfirmTake) => (None, Some(SafeModeAction::Take)),
+        (SafeModeDialog::Active, SafeModeChoice::Release) => (None, Some(SafeModeAction::Release)),
+        (SafeModeDialog::Active, SafeModeChoice::AskRollback) => {
+            (Some(SafeModeDialog::ConfirmRollback), None)
+        }
+        (SafeModeDialog::ConfirmRollback, SafeModeChoice::ConfirmRollback) => {
+            (None, Some(SafeModeAction::Rollback))
+        }
+        _ => (Some(dialog), None),
+    }
+}
+
 enum BgEvent {
     Overview(Result<Value, RequestError>),
     License(Result<Value, RequestError>),
@@ -98,6 +165,7 @@ pub struct OpenRosDeskApp {
     open_windows: Vec<OpenWindow>,
     active_flyout: Option<(MenuGroup, f32)>,
     active_modal: Option<CrudModal>,
+    safe_mode_dialog: Option<SafeModeDialog>,
     status_msg: Option<(String, bool)>,
     busy: bool,
     auto_poll: bool,
@@ -156,6 +224,7 @@ impl OpenRosDeskApp {
             open_windows: Vec::new(),
             active_flyout: None,
             active_modal: None,
+            safe_mode_dialog: None,
             status_msg: None,
             busy: false,
             auto_poll: true,
@@ -632,11 +701,162 @@ impl OpenRosDeskApp {
         }
     }
 
+    fn run_safe_mode(&mut self, action: SafeModeAction) {
+        if let Some(client) = self.client.clone() {
+            let tx = self.tx.clone();
+            self.busy = true;
+            thread::spawn(move || {
+                let res = client.post_json("/rest/exec", &json!({ "command": action.command() }));
+                let _ = tx.send(BgEvent::Action {
+                    ok_msg: action.ok_msg().into(),
+                    // Refresh the overview so the top-bar state comes
+                    // from the router, not from a local guess.
+                    refresh: WinKind::Dashboard,
+                    res,
+                });
+            });
+        }
+    }
+
+    fn render_safe_mode_dialog(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.safe_mode_dialog else {
+            return;
+        };
+        let mut choice: Option<SafeModeChoice> = None;
+        let busy = self.busy;
+        egui::Window::new("Safe Mode")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                match dialog {
+                    SafeModeDialog::Take => {
+                        ui.label(
+                            "Turning on Safe Mode takes a snapshot of the \
+                             current configuration. While Safe Mode is active, \
+                             changes are not saved permanently: Release commits \
+                             and saves them, Rollback restores the snapshot and \
+                             discards every change made since Safe Mode was taken.",
+                        );
+                        ui.add_space(6.0);
+                        ui.colored_label(
+                            theme::WARN_AMBER,
+                            "Safe Mode is global on the router, not per user. \
+                             Anyone else who can run commands can also release \
+                             or roll back this Safe Mode.",
+                        );
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !busy,
+                                    egui::Button::new(
+                                        RichText::new("Turn On Safe Mode")
+                                            .color(theme::OK_GREEN)
+                                            .strong(),
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                choice = Some(SafeModeChoice::ConfirmTake);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                choice = Some(SafeModeChoice::Cancel);
+                            }
+                        });
+                    }
+                    SafeModeDialog::Active => {
+                        ui.label(
+                            "Safe Mode is active. Changes made since it was \
+                             taken have not been saved permanently.",
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            "Release: commit and save all changes, then turn \
+                             Safe Mode off.",
+                        );
+                        ui.label(
+                            "Rollback: discard all changes made since Safe Mode \
+                             was taken and restore the snapshot. You will be \
+                             asked to confirm once more.",
+                        );
+                        ui.add_space(6.0);
+                        ui.colored_label(
+                            theme::WARN_AMBER,
+                            "Safe Mode is global on the router, not per user, \
+                             so changes made by other users since the snapshot \
+                             are saved or discarded as well.",
+                        );
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !busy,
+                                    egui::Button::new(
+                                        RichText::new("Release").color(theme::OK_GREEN).strong(),
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                choice = Some(SafeModeChoice::Release);
+                            }
+                            if ui.button("Rollback...").clicked() {
+                                choice = Some(SafeModeChoice::AskRollback);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                choice = Some(SafeModeChoice::Cancel);
+                            }
+                        });
+                    }
+                    SafeModeDialog::ConfirmRollback => {
+                        ui.colored_label(
+                            theme::ERR_RED,
+                            RichText::new(
+                                "Rollback will discard ALL configuration changes \
+                                 made since Safe Mode was taken and restore the \
+                                 snapshot from that moment. This cannot be undone.",
+                            )
+                            .strong(),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            "Including changes made by other users while Safe \
+                             Mode was active.",
+                        );
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            let btn = egui::Button::new(
+                                RichText::new("Yes, Roll Back Now")
+                                    .color(theme::CREAM)
+                                    .strong(),
+                            )
+                            .fill(theme::ERR_RED);
+                            if ui.add_enabled(!busy, btn).clicked() {
+                                choice = Some(SafeModeChoice::ConfirmRollback);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                choice = Some(SafeModeChoice::Cancel);
+                            }
+                        });
+                    }
+                }
+            });
+        if let Some(choice) = choice {
+            let (next, action) = safe_mode_transition(dialog, choice);
+            self.safe_mode_dialog = next;
+            if let Some(action) = action {
+                self.run_safe_mode(action);
+            }
+        }
+    }
+
     fn disconnect(&mut self) {
         self.client = None;
         self.open_windows.clear();
         self.active_flyout = None;
         self.active_modal = None;
+        self.safe_mode_dialog = None;
         self.data.clear();
         self.telemetry.clear();
         self.chart_iface.clear();
@@ -1149,15 +1369,39 @@ impl OpenRosDeskApp {
                         if ui.button("Disconnect").clicked() {
                             self.disconnect();
                         }
-                        if safe_mode {
-                            ui.label(
-                                RichText::new(" Safe Mode ")
-                                    .background_color(theme::WARN_AMBER)
-                                    .color(theme::BG)
-                                    .strong(),
-                            );
+                        let safe_btn = egui::Button::new(
+                            RichText::new("Safe Mode")
+                                .color(if safe_mode { theme::BG } else { theme::MUTED })
+                                .strong()
+                                .size(12.0),
+                        )
+                        .fill(if safe_mode {
+                            theme::WARN_AMBER
                         } else {
-                            ui.label(RichText::new("Safe Mode").color(theme::MUTED).size(12.0));
+                            theme::PANEL_HOVER
+                        })
+                        .stroke(Stroke::new(
+                            1.0_f32,
+                            if safe_mode {
+                                theme::WARN_AMBER
+                            } else {
+                                theme::BORDER
+                            },
+                        ));
+                        if ui
+                            .add_enabled(!self.busy, safe_btn)
+                            .on_hover_text(if safe_mode {
+                                "Safe Mode is active \u{2014} click to Release or Rollback"
+                            } else {
+                                "Click to turn on Safe Mode"
+                            })
+                            .clicked()
+                        {
+                            self.safe_mode_dialog = Some(if safe_mode {
+                                SafeModeDialog::Active
+                            } else {
+                                SafeModeDialog::Take
+                            });
                         }
                         ui.separator();
                         if ui.button("Close All").clicked() {
@@ -1768,6 +2012,8 @@ impl OpenRosDeskApp {
             render_crud_modal(ctx, modal, &mut pending_actions);
         }
 
+        self.render_safe_mode_dialog(ctx);
+
         if !pending_actions.is_empty() {
             self.handle_actions(pending_actions);
         }
@@ -1783,5 +2029,67 @@ impl eframe::App for OpenRosDeskApp {
             self.render_launcher(ctx);
         }
         ctx.request_repaint_after(Duration::from_millis(250));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_mode_commands_match_engine_verbs() {
+        assert_eq!(SafeModeAction::Take.command(), "safe-mode take");
+        assert_eq!(SafeModeAction::Release.command(), "safe-mode release");
+        assert_eq!(SafeModeAction::Rollback.command(), "safe-mode rollback");
+    }
+
+    #[test]
+    fn take_and_release_run_after_one_confirmation() {
+        assert_eq!(
+            safe_mode_transition(SafeModeDialog::Take, SafeModeChoice::ConfirmTake),
+            (None, Some(SafeModeAction::Take))
+        );
+        assert_eq!(
+            safe_mode_transition(SafeModeDialog::Active, SafeModeChoice::Release),
+            (None, Some(SafeModeAction::Release))
+        );
+    }
+
+    #[test]
+    fn rollback_requires_a_second_confirmation() {
+        // Choosing Rollback in the active dialog only opens the hard
+        // confirmation; it must not run anything yet.
+        let (next, action) =
+            safe_mode_transition(SafeModeDialog::Active, SafeModeChoice::AskRollback);
+        assert_eq!(next, Some(SafeModeDialog::ConfirmRollback));
+        assert_eq!(action, None);
+
+        assert_eq!(
+            safe_mode_transition(
+                SafeModeDialog::ConfirmRollback,
+                SafeModeChoice::ConfirmRollback
+            ),
+            (None, Some(SafeModeAction::Rollback))
+        );
+    }
+
+    #[test]
+    fn cancel_and_mismatched_choices_run_nothing() {
+        for dialog in [
+            SafeModeDialog::Take,
+            SafeModeDialog::Active,
+            SafeModeDialog::ConfirmRollback,
+        ] {
+            assert_eq!(
+                safe_mode_transition(dialog, SafeModeChoice::Cancel),
+                (None, None)
+            );
+        }
+        // A rollback confirmation cannot be triggered from the take
+        // dialog, and the dialog stays open.
+        assert_eq!(
+            safe_mode_transition(SafeModeDialog::Take, SafeModeChoice::ConfirmRollback),
+            (Some(SafeModeDialog::Take), None)
+        );
     }
 }
