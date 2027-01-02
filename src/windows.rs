@@ -370,6 +370,27 @@ impl MenuGroup {
                 ("Users", WinKind::SystemUsers),
             ],
             Self::Tools => vec![
+                (
+                    "Graphing",
+                    WinKind::generic(
+                        "Graphing Interface Rules",
+                        "/rest/tool/graphing/interface",
+                        &[
+                            ".id",
+                            "interface",
+                            "allow-address",
+                            "store-on-disk",
+                            "disabled",
+                        ],
+                        &[
+                            "ID",
+                            "Interface",
+                            "Allow Address",
+                            "Store on Disk",
+                            "Disabled",
+                        ],
+                    ),
+                ),
                 ("Ping", WinKind::Ping),
                 (
                     "Netwatch",
