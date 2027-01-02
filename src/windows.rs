@@ -204,6 +204,56 @@ impl MenuGroup {
                 ),
                 ("Routes", WinKind::IpRoutes),
                 (
+                    "Bridge Filter",
+                    WinKind::generic(
+                        "Bridge Filter",
+                        "/rest/interface/bridge/filter",
+                        &[
+                            ".id",
+                            "chain",
+                            "action",
+                            "in-interface",
+                            "mac-protocol",
+                            "disabled",
+                            "comment",
+                        ],
+                        &[
+                            "ID",
+                            "Chain",
+                            "Action",
+                            "In Interface",
+                            "MAC Protocol",
+                            "Disabled",
+                            "Comment",
+                        ],
+                    ),
+                ),
+                (
+                    "Bridge NAT",
+                    WinKind::generic(
+                        "Bridge NAT",
+                        "/rest/interface/bridge/nat",
+                        &[
+                            ".id",
+                            "chain",
+                            "action",
+                            "in-interface",
+                            "out-interface",
+                            "disabled",
+                            "comment",
+                        ],
+                        &[
+                            "ID",
+                            "Chain",
+                            "Action",
+                            "In Interface",
+                            "Out Interface",
+                            "Disabled",
+                            "Comment",
+                        ],
+                    ),
+                ),
+                (
                     "SNMP",
                     WinKind::generic(
                         "SNMP Communities",
