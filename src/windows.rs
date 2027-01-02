@@ -779,6 +779,15 @@ impl MenuGroup {
                         &["ID", "Name", "Interfaces", "Comment"],
                     ),
                 ),
+                (
+                    "Layer7 Protocol",
+                    WinKind::generic(
+                        "Layer7 Protocols",
+                        "/rest/ip/firewall/layer7-protocol",
+                        &[".id", "name", "regexp", "comment"],
+                        &["ID", "Name", "Regexp", "Comment"],
+                    ),
+                ),
             ],
             Self::Ipv6 => vec![
                 (
