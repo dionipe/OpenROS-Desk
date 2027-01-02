@@ -268,6 +268,61 @@ impl MenuGroup {
                         &["ID", "Interface", "RA Interval", "Disabled"],
                     ),
                 ),
+                (
+                    "ND Prefix",
+                    WinKind::generic(
+                        "IPv6 ND Prefix",
+                        "/rest/ipv6/nd/prefix",
+                        &[
+                            ".id",
+                            "interface",
+                            "prefix",
+                            "autonomous",
+                            "on-link",
+                            "disabled",
+                        ],
+                        &[
+                            "ID",
+                            "Interface",
+                            "Prefix",
+                            "Autonomous",
+                            "On-Link",
+                            "Disabled",
+                        ],
+                    ),
+                ),
+                (
+                    "DHCP Server",
+                    WinKind::generic(
+                        "IPv6 DHCP Server",
+                        "/rest/ipv6/dhcp-server",
+                        &[
+                            ".id",
+                            "name",
+                            "interface",
+                            "address-pool",
+                            "lease-time",
+                            "disabled",
+                        ],
+                        &[
+                            "ID",
+                            "Name",
+                            "Interface",
+                            "Address Pool",
+                            "Lease Time",
+                            "Disabled",
+                        ],
+                    ),
+                ),
+                (
+                    "Pool",
+                    WinKind::generic(
+                        "IPv6 Pool",
+                        "/rest/ipv6/pool",
+                        &[".id", "name", "prefix", "prefix-length", "comment"],
+                        &["ID", "Name", "Prefix", "Prefix Length", "Comment"],
+                    ),
+                ),
             ],
             Self::Mpls => vec![
                 (
